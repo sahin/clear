@@ -49,8 +49,9 @@ Clear is in **v0.1** — active language design. The specification is being writ
 | Artifact | Status |
 |----------|--------|
 | Language spec | Draft (see `spec/`) |
-| Examples | 10+ real-world use cases (see `examples/`) |
-| Website | Live at [sahin.io/clear](https://sahin.io/clear) |
+| Examples | 9 use cases (see `examples/`) |
+| Interface layer | Draft for v0.2 (see `spec/interface.md`) |
+| Website | Live at [sahin.io/clear](https://sahin.io/clear). Rebuilt version in `website/`, not yet deployed |
 | CLI | Planned |
 | VS Code extension | Planned |
 | Runtime | Planned |
@@ -108,9 +109,36 @@ Clear uses **12 keywords** to describe entire systems:
 | `config` | Environment and settings |
 | `deploy` | Infrastructure targets |
 
+## Interface Layer (Draft for v0.2)
+
+A proposal for how a Clear product talks to people. It adds two keywords, `chat` and `component`, and extends `screen` and `deploy`. See [spec/interface.md](spec/interface.md).
+
+| Feature | What you write |
+|---------|----------------|
+| Chat workflows | `chat` intents whose steps are `explain`, `confirm`, `do`, `show`. A chat must say what it will do before it acts |
+| Components in English | `component` blocks styled with phrases such as `rounded corners, comfortable padding`, emitted as Tailwind classes |
+| Dashboards and filters | `layout dashboard`, `filter` controls, and `filter to` conditions on a `screen` |
+| Generated views | `generate view`, where an agent composes a screen from the components and data you list |
+| Rendering | `render html`, `webgpu`, or `metal` in `deploy`, with a `budget` for speed |
+
+```clear
+chat Accounts
+    when user wants to pause a subscription
+        example "Pause Globex"
+        explain "I'll pause Globex. They are not billed while paused."
+        confirm "Pause Globex?"
+        do set Customer.status "paused" where name is "Globex"
+        show Customer as table
+            filter to name is "Globex"
+```
+
 ## Examples
 
 See the [`examples/`](examples/) directory for complete use cases:
+
+- [Dashboard with Filters](examples/dashboard.clear) (v0.2 draft)
+- [Chat Workflow](examples/chat-workflow.clear) (v0.2 draft)
+- [Components in English](examples/components.clear) (v0.2 draft)
 
 - [Customer Support Agent](examples/support-agent.clear)
 - [REST API](examples/rest-api.clear)
@@ -124,6 +152,18 @@ See the [`examples/`](examples/) directory for complete use cases:
 - [Language Specification](spec/README.md) — formal grammar and semantics
 - [Design Decisions](docs/design-decisions.md) — why Clear works this way
 - [Roadmap](docs/roadmap.md) — what's coming next
+
+## Website
+
+A rebuilt site is in [`website/`](website/). It is not yet deployed to sahin.io/clear. It builds to one self-contained `website/index.html`. The keyword reference and examples on the page are read from `spec/keywords.md` and `examples/` at build time, so the site cannot drift from the spec.
+
+```sh
+cd website
+npm install
+npm run build
+```
+
+The playground on the page interprets `component`, `screen`, and `chat` blocks in the browser. It is a demonstration, not the Clear runtime.
 
 ## Contributing
 

@@ -1,0 +1,84 @@
+product CustomerDashboard
+    name "Customer Dashboard"
+    version "0.2-draft"
+    description "A revenue dashboard with filters, described in English"
+
+data Customer
+    field name
+        type string
+        required true
+    field plan
+        type enum
+        options ["Starter", "Team", "Enterprise"]
+    field seats
+        type integer
+        min 1
+    field mrr
+        type float
+        min 0
+    field status
+        type enum
+        options ["active", "paused", "churned"]
+        default "active"
+
+component StatCard
+    input label (string)
+    input value (string)
+    looks
+        white background, thin border, rounded corners
+        comfortable padding, stacked, small gap
+    contains
+        text label
+            small, muted, medium weight
+        text value
+            extra large, bold
+    on phone
+        compact padding
+
+screen Overview
+    title "Customers"
+    layout dashboard 3 columns
+
+    filter plan
+        type select
+        options from Customer.plan
+    filter status
+        type select
+        options from Customer.status
+    filter search
+        type text
+        matches Customer.name
+
+    section headline
+        show sum of Customer.mrr as StatCard
+            label "Monthly revenue"
+            format currency
+        show count of Customer as StatCard
+            label "Customers"
+        show average of Customer.seats as StatCard
+            label "Average seats"
+
+    section breakdown
+        show sum of Customer.mrr by plan as bar chart
+            title "Revenue by plan"
+            format currency
+            span 3 columns
+
+    section accounts
+        show Customer as table
+            columns name, plan, seats, mrr, status
+            filter to status is not "churned"
+            sort by mrr descending
+            limit 8
+            span 3 columns
+
+deploy web
+    render html
+
+deploy apple
+    platforms macos, ios
+    render metal
+    fallback webgpu, html
+    budget
+        first paint under 100 ms
+        frame under 8 ms

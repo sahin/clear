@@ -1,0 +1,56 @@
+// The style vocabulary from spec/interface.md.
+// One table: the playground interprets it and the build safelists its classes.
+
+const VOCAB = {
+    'white background': 'bg-white',
+    'subtle background': 'bg-gray-50',
+    'dark background': 'bg-gray-900',
+    'accent background': 'bg-blue-600',
+    'thin border': 'border border-gray-200',
+    'rounded corners': 'rounded-lg',
+    'very rounded corners': 'rounded-2xl',
+    'pill shape': 'rounded-full px-2.5 py-0.5',
+    'soft shadow': 'shadow-sm',
+    'raised shadow': 'shadow-lg',
+    'compact padding': 'p-3',
+    'comfortable padding': 'p-6',
+    'spacious padding': 'p-10',
+    'small gap': 'gap-2',
+    'medium gap': 'gap-4',
+    'large gap': 'gap-8',
+    'tiny': 'text-xs',
+    'small': 'text-sm',
+    'large': 'text-lg',
+    'extra large': 'text-3xl',
+    'huge': 'text-5xl',
+    'medium weight': 'font-medium',
+    'bold': 'font-bold',
+    'muted': 'text-gray-500',
+    'light text': 'text-white',
+    'accent text': 'text-blue-600',
+    'uppercase': 'uppercase tracking-wide',
+    'monospace': 'font-mono',
+    'green': 'bg-emerald-50 text-emerald-700',
+    'red': 'bg-red-50 text-red-700',
+    'amber': 'bg-amber-50 text-amber-700',
+    'blue': 'bg-blue-50 text-blue-700',
+    'gray': 'bg-gray-100 text-gray-700',
+    'stacked': 'flex flex-col',
+    'side by side': 'flex flex-row items-center',
+    'space between': 'justify-between',
+    'centered': 'items-center justify-center text-center',
+    'full width': 'w-full',
+    'fits content': 'w-fit',
+};
+
+const VARIANTS = {
+    'on phone': 'max-sm:',
+    'on tablet': 'md:',
+    'on desktop': 'lg:',
+    'on hover': 'hover:',
+    'on focus': 'focus:',
+    'when disabled': 'disabled:',
+    'in dark mode': 'dark:',
+};
+
+if (typeof module !== 'undefined') module.exports = { VOCAB, VARIANTS };

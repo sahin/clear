@@ -9,7 +9,7 @@ The specification is being written. No tooling exists yet.
 | Core keywords defined | Done |
 | Syntax rules formalized | In progress |
 | Type system specified | In progress |
-| 10+ real-world examples | Done |
+| Real-world examples | Done |
 | Website live | Done |
 
 ## Next: v0.2 — Parser & Validator
@@ -24,6 +24,9 @@ Build a parser that can read `.clear` files and validate them against the spec.
 | Validation rules | Planned |
 | Error messages | Planned |
 | CLI: `clear check <file>` | Planned |
+| Interface layer spec: `chat`, `component`, dashboards, generated views | Drafted |
+| Explain-then-act validation for `chat` | Planned |
+| Style vocabulary validation for `component` | Planned |
 
 ## v0.3 — Code Generation
 
@@ -34,6 +37,7 @@ Generate runnable code from validated `.clear` files.
 | TypeScript target | Planned |
 | Cloudflare Workers target | Planned |
 | Docker target | Planned |
+| Tailwind CSS output for `component` | Planned |
 | CLI: `clear build <file>` | Planned |
 
 ## v0.4 — Runtime
@@ -44,6 +48,9 @@ Execute `.clear` files directly without a build step.
 |-----------|--------|
 | Interpreter | Planned |
 | Hot reload | Planned |
+| `chat` and `generate view` | Planned |
+| Render backends: `html`, `webgpu`, `metal` | Planned |
+| `budget` checks | Planned |
 | CLI: `clear run <file>` | Planned |
 | REPL: `clear playground` | Planned |
 

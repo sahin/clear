@@ -1,0 +1,101 @@
+product AccountsChat
+    name "Accounts Chat"
+    version "0.2-draft"
+    description "A chat that explains what it will do, asks before it changes anything, then does it"
+
+data Customer
+    field name
+        type string
+        required true
+    field plan
+        type enum
+        options ["Starter", "Team", "Enterprise"]
+    field seats
+        type integer
+        min 1
+    field mrr
+        type float
+        min 0
+    field status
+        type enum
+        options ["active", "paused", "churned"]
+        default "active"
+
+component StatCard
+    input label (string)
+    input value (string)
+    looks
+        white background, thin border, rounded corners
+        comfortable padding, stacked, small gap
+    contains
+        text label
+            small, muted, medium weight
+        text value
+            extra large, bold
+
+agent Support
+    role "Account operations assistant"
+    personality "Direct and plain. No jargon."
+    knowledge billing_policy
+
+chat Accounts
+    greeting "Ask me about customers, or tell me what to change."
+    agent Support
+
+    when user wants to see enterprise customers
+        example "Show enterprise customers"
+        explain "I'll list customers on the Enterprise plan, highest revenue first."
+        show Customer as table
+            columns name, seats, mrr, status
+            filter to plan is "Enterprise"
+            sort by mrr descending
+
+    when user wants to know current revenue
+        example "What is our monthly revenue?"
+        explain "I'll add up monthly revenue for customers who are active."
+        show sum of Customer.mrr as StatCard
+            label "Monthly revenue, active customers"
+            format currency
+            filter to status is "active"
+
+    when user wants to pause a subscription
+        example "Pause Globex"
+        explain "I'll pause Globex. They keep their data and are not billed while paused."
+        confirm "Pause Globex?"
+        do set Customer.status "paused" where name is "Globex"
+        show Customer as table
+            columns name, plan, mrr, status
+            filter to name is "Globex"
+        undo within 10 minutes
+
+    when user wants to see revenue by plan
+        example "Break revenue down by plan"
+        explain "I'll total monthly revenue for each plan, leaving out churned customers."
+        show sum of Customer.mrr by plan as bar chart
+            title "Revenue by plan"
+            format currency
+            filter to status is not "churned"
+
+    otherwise
+        explain "I don't have a prepared answer, so I'll build a view from your customer data."
+        generate view
+            from components StatCard
+            from data Customer
+            allow table, bar chart
+            allow filter, sort
+            limit 1 screen
+
+rule ExplainFirst
+    apply to chat Accounts
+    require explain before every do
+    require confirm before every change to Customer
+
+example "Pausing asks first"
+    given customer "Globex" with status "active"
+    when user says "Pause Globex"
+    then chat explains before acting
+    then chat asks "Pause Globex?"
+    then customer "Globex" has status "active" until confirmed
+
+deploy web
+    render html
