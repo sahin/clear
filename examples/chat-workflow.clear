@@ -21,6 +21,19 @@ data Customer
         options ["active", "paused", "churned"]
         default "active"
 
+    row name "Acme Corp", plan "Enterprise", seats 140, mrr 8400, status "active"
+    row name "Globex", plan "Enterprise", seats 95, mrr 5700, status "active"
+    row name "Initech", plan "Team", seats 32, mrr 1280, status "active"
+    row name "Umbrella Labs", plan "Enterprise", seats 210, mrr 12600, status "paused"
+    row name "Hooli", plan "Team", seats 48, mrr 1920, status "active"
+    row name "Stark Supply", plan "Team", seats 21, mrr 840, status "churned"
+    row name "Wonka Foods", plan "Starter", seats 6, mrr 114, status "active"
+    row name "Pied Piper", plan "Starter", seats 9, mrr 171, status "active"
+    row name "Soylent Co", plan "Starter", seats 4, mrr 76, status "churned"
+    row name "Wayne Freight", plan "Team", seats 27, mrr 1080, status "active"
+    row name "Tyrell Systems", plan "Enterprise", seats 76, mrr 4560, status "active"
+    row name "Duff Brewing", plan "Starter", seats 12, mrr 228, status "paused"
+
 component StatCard
     input label (string)
     input value (string)

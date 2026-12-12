@@ -17,4 +17,5 @@ html { scroll-behavior: smooth; scroll-padding-top: 5rem; }
 .tab:hover { @apply text-gray-900 bg-gray-100; }
 .tab[aria-selected="true"] { @apply border-gray-200 bg-white text-blue-600 font-medium shadow-sm; }
 .code { @apply font-mono text-[13px] leading-6 whitespace-pre overflow-x-auto; tab-size: 4; font-variant-ligatures: none; }
+code, pre, .font-mono { font-variant-ligatures: none; }
 :focus-visible { outline: 2px solid var(--color-blue-600); outline-offset: 2px; }

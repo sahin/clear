@@ -5,27 +5,9 @@
 const KEYWORDS = ['product', 'data', 'screen', 'flow', 'rule', 'example', 'agent', 'skill', 'api', 'event', 'config', 'deploy'];
 const DRAFT_KEYWORDS = ['chat', 'component'];
 const ELEMENTS = ['text', 'heading', 'badge', 'button', 'row', 'stack'];
-const INNER = ['field', 'type', 'step', 'show', 'filter', 'when', 'otherwise', 'explain', 'confirm', 'do', 'ask',
+const INNER = ['field', 'row', 'type', 'step', 'show', 'filter', 'when', 'otherwise', 'explain', 'confirm', 'do', 'ask',
     'generate', 'undo', 'suggest', 'input', 'looks', 'contains', 'section', 'layout', 'title', 'trigger', 'on',
     'if', 'else', 'require', 'given', 'then', 'render', 'fallback', 'budget', 'greeting', 'apply'];
-
-// Rows the playground supplies. A data block declares a shape, not rows.
-const SAMPLE = {
-    Customer: [
-        { name: 'Acme Corp', plan: 'Enterprise', seats: 140, mrr: 8400, status: 'active' },
-        { name: 'Globex', plan: 'Enterprise', seats: 95, mrr: 5700, status: 'active' },
-        { name: 'Initech', plan: 'Team', seats: 32, mrr: 1280, status: 'active' },
-        { name: 'Umbrella Labs', plan: 'Enterprise', seats: 210, mrr: 12600, status: 'paused' },
-        { name: 'Hooli', plan: 'Team', seats: 48, mrr: 1920, status: 'active' },
-        { name: 'Stark Supply', plan: 'Team', seats: 21, mrr: 840, status: 'churned' },
-        { name: 'Wonka Foods', plan: 'Starter', seats: 6, mrr: 114, status: 'active' },
-        { name: 'Pied Piper', plan: 'Starter', seats: 9, mrr: 171, status: 'active' },
-        { name: 'Soylent Co', plan: 'Starter', seats: 4, mrr: 76, status: 'churned' },
-        { name: 'Wayne Freight', plan: 'Team', seats: 27, mrr: 1080, status: 'active' },
-        { name: 'Tyrell Systems', plan: 'Enterprise', seats: 76, mrr: 4560, status: 'active' },
-        { name: 'Duff Brewing', plan: 'Starter', seats: 12, mrr: 228, status: 'paused' },
-    ],
-};
 
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -47,6 +29,7 @@ function parse(src) {
     const root = { text: '', children: [], indent: -1 };
     const stack = [root];
     src.split('\n').forEach((raw, i) => {
+        if (i === 0 && raw.startsWith('#!')) return; // lets a .clear file be run directly
         const line = stripComment(raw).replace(/\s+$/, '');
         if (!line.trim()) return;
         const lead = line.match(/^[ \t]*/)[0];
@@ -133,6 +116,23 @@ function test(cond, row) {
         case '<': return v < cond.value;
     }
     return false;
+}
+
+// Rows written in a data block: row name "Acme", seats 12
+function rowsOf(block, ctx) {
+    const rows = [];
+    for (const n of block.node.children) {
+        if (!n.text.startsWith('row ')) continue;
+        const row = {};
+        for (const part of n.text.slice(4).match(/(?:[^,"]|"[^"]*")+/g) || []) {
+            const m = part.trim().match(/^(\w+)\s+(.+)$/);
+            const value = m ? literal(m[2]) : undefined;
+            if (value === undefined) ctx.errors.push({ line: n.line, msg: `Cannot read "${part.trim()}" in a row. Write: row name "Acme", seats 12` });
+            else row[m[1]] = value;
+        }
+        rows.push(row);
+    }
+    return rows;
 }
 
 // ---------- Styles ----------
@@ -242,7 +242,6 @@ function props(node, ctx) {
 function rowsFor(dataName, p, ctx, line) {
     if (!ctx.data.includes(dataName)) { ctx.errors.push({ line, msg: `No data block named ${dataName}.${nearest(dataName, ctx.data)}` }); return []; }
     let rows = ctx.rows[dataName];
-    if (!rows) { ctx.errors.push({ line, msg: `The playground has no sample rows for ${dataName}. It supplies rows for: ${Object.keys(SAMPLE).join(', ')}.` }); return []; }
     for (const f of ctx.filters || []) {
         const v = ctx.filterState[f.name];
         if (v === undefined || v === '') continue;
@@ -330,7 +329,7 @@ function compileScreen(block, ctx) {
             for (const c of n.children) {
                 let k;
                 if ((k = c.text.match(/^type\s+(.+)$/))) f.type = k[1];
-                else if ((k = c.text.match(/^options from\s+(\w+)\.(\w+)$/))) f.options = [...new Set((SAMPLE[k[1]] || []).map((r) => r[k[2]]))];
+                else if ((k = c.text.match(/^options from\s+(\w+)\.(\w+)$/))) f.options = [...new Set((ctx.rows[k[1]] || []).map((r) => r[k[2]]))];
                 else if ((k = c.text.match(/^options\s+\[(.*)\]$/))) f.options = k[1].split(',').map((o) => unquote(o) ?? o.trim());
                 else if ((k = c.text.match(/^matches\s+(.+)$/))) f.matches = k[1].split(',').map((x) => x.trim().split('.').pop());
                 else if ((k = c.text.match(/^default\s+(.+)$/))) f.default = String(literal(k[1]) ?? '');
@@ -392,8 +391,8 @@ let run = 0;
 function runClear(src, out) {
     const myRun = ++run;
     const { blocks, errors } = parse(src);
-    const ctx = { errors, classes: [], components: {}, data: [], rows: JSON.parse(JSON.stringify(SAMPLE)), filterState: {} };
-    for (const b of blocks) if (b.kw === 'data') ctx.data.push(b.name);
+    const ctx = { errors, classes: [], components: {}, data: [], rows: {}, filterState: {} };
+    for (const b of blocks) if (b.kw === 'data') { ctx.data.push(b.name); ctx.rows[b.name] = rowsOf(b, ctx); }
     for (const b of blocks) if (b.kw === 'component') ctx.components[b.name] = compileComponent(b, ctx);
     const screens = blocks.filter((b) => b.kw === 'screen').map((b) => compileScreen(b, ctx));
     const chats = blocks.filter((b) => b.kw === 'chat').map((b) => compileChat(b, ctx));

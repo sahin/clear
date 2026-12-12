@@ -1,0 +1,48 @@
+# The Clear style vocabulary. One line per entry: kind, phrase, output. Tab separated.
+# Read by the compiler (compiler/) and by the website build (website/build.mjs).
+style	white background	bg-white
+style	subtle background	bg-gray-50
+style	dark background	bg-gray-900
+style	accent background	bg-blue-600
+style	thin border	border border-gray-200
+style	rounded corners	rounded-lg
+style	very rounded corners	rounded-2xl
+style	pill shape	rounded-full px-2.5 py-0.5
+style	soft shadow	shadow-sm
+style	raised shadow	shadow-lg
+style	compact padding	p-3
+style	comfortable padding	p-6
+style	spacious padding	p-10
+style	small gap	gap-2
+style	medium gap	gap-4
+style	large gap	gap-8
+style	tiny	text-xs
+style	small	text-sm
+style	large	text-lg
+style	extra large	text-3xl
+style	huge	text-5xl
+style	medium weight	font-medium
+style	bold	font-bold
+style	muted	text-gray-500
+style	light text	text-white
+style	accent text	text-blue-600
+style	uppercase	uppercase tracking-wide
+style	monospace	font-mono
+style	green	bg-emerald-50 text-emerald-700
+style	red	bg-red-50 text-red-700
+style	amber	bg-amber-50 text-amber-700
+style	blue	bg-blue-50 text-blue-700
+style	gray	bg-gray-100 text-gray-700
+style	stacked	flex flex-col
+style	side by side	flex flex-row items-center
+style	space between	justify-between
+style	centered	items-center justify-center text-center
+style	full width	w-full
+style	fits content	w-fit
+variant	on phone	max-sm:
+variant	on tablet	md:
+variant	on desktop	lg:
+variant	on hover	hover:
+variant	on focus	focus:
+variant	when disabled	disabled:
+variant	in dark mode	dark:

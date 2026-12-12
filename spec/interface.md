@@ -1,6 +1,6 @@
 # Interface
 
-> **Status:** Draft for v0.2 — a proposal, subject to change. No runtime exists yet.
+> **Status:** Draft for v0.2, subject to change. The compiler builds `chat`, `component`, dashboards, and filters today. `generate view` with a model, `ask`, `{placeholders}`, `classes`, and the `metal` and `webgpu` backends are specified here and not built. See [execution.md](execution.md).
 
 This chapter describes how a Clear file talks to people: chat workflows, components, dashboards, generated views, and how all of them are drawn.
 
@@ -213,6 +213,23 @@ screen Overview
     refresh every 30 seconds
 ```
 
+### Rows
+
+A `data` block may carry rows. A compiled app starts with them and keeps its own saved data afterwards.
+
+```clear
+data Customer
+    field name
+        type string
+    field seats
+        type integer
+        min 1
+    row name "Acme Corp", seats 140
+    row name "Globex", seats 95
+```
+
+Rows are checked against the fields when the file is compiled.
+
 ### What can be shown
 
 | Form | Result |
@@ -319,4 +336,4 @@ Style phrases resolve to design tokens: a colour, a radius, a spacing step. Tail
 
 `budget` states how fast the product must be. Budgets are checked when the product is built and measured while it runs. A build that misses a budget fails. A deployed product that misses one emits a `budget.exceeded` event.
 
-Budgets are requirements, not measurements. Clear has no runtime yet, so no performance has been measured.
+Budgets are requirements, not measurements. Only the `html` backend is built, and budgets are not checked yet.
