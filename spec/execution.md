@@ -1,6 +1,63 @@
 # Execution Model
 
-> **Status:** Conceptual — no runtime exists yet.
+> **Status:** Partly built. The compiler in `compiler/` handles `data`, `component`, dashboard `screen`, and `chat`. The rest of this chapter is the design.
+
+## The compiler
+
+`clear` is written in Rust and generates Rust.
+
+```sh
+clear check file.clear     # find every problem, write nothing
+clear emit  file.clear     # print the generated Rust
+clear build file.clear     # write a Rust crate and compile a native binary
+clear run   file.clear     # build, then start the app
+clear mcp   file.clear     # build, then serve the app's tools over MCP (stdio)
+```
+
+A file that begins with `#!/usr/bin/env clear` and is executable runs itself.
+
+### What a build produces
+
+| Output | What it is |
+|--------|------------|
+| `src/main.rs` | Rust generated from the file: structs, enums, validation, one function per `show`, one per chat intent |
+| `src/runtime.rs` | The fixed runtime: HTTP server, MCP server, drawing |
+| The binary | `serve` (default) opens the web interface; `mcp` speaks MCP over stdio |
+| `.mcp.json` | Points an MCP client at the binary |
+| `.claude/agents/<name>.md` | One agent definition per `agent` block, with the app's tools |
+
+### Two tiers
+
+**Compiled tier.** Statements the compiler understands exactly become Rust. They are checked before any code is written: a field that does not exist, an enum option that is misspelt, a value of the wrong type, or a chat that breaks the explain-then-act contract stops the build.
+
+| Clear | Rust |
+|-------|------|
+| `data Customer` with `field status` / `type enum` | `struct Customer`, `enum CustomerStatus` |
+| `required`, `min`, `max`, `options` | Checks in `Customer::from_json`, applied to every row that enters |
+| `row name "Acme", seats 12` | A typed literal in `Store::seed()` |
+| `filter to status is not "churned"` | `.filter(\|r\| r.status != CustomerStatus::Churned)` |
+| `show sum of Customer.mrr by plan as bar chart` | A function returning a `View` |
+| `component StatCard` | `fn render_stat_card(label: &str, value: &str) -> String` |
+| `confirm "Pause Globex?"` | `if !confirmed { ...; return out; }` before any change |
+
+**Agent tier.** English the compiler cannot yet turn into Rust is not guessed at. The steps of a `flow`, the lines of a `rule`, and the method of a `skill` are listed in the build output and written into the agent definitions as instructions. The agent carries them out using the compiled tools, which still enforce the data rules.
+
+### MCP tools
+
+Every compiled app is an MCP server. Its tools come from the file:
+
+| From | Tool | Notes |
+|------|------|-------|
+| each `data` block | `list_<data>`, `add_<data>` | `add` refuses rows that do not fit the block |
+| each dashboard `screen` | `view_<screen>` | Takes the screen's filters as arguments |
+| each chat intent | `<chat>_<intent>` | Its description is the intent's `explain` text |
+| always | `undo_last_change` | Reverses the last change made through a chat tool |
+
+An intent with `confirm` takes a `confirm` argument. Called without it, the tool returns the explanation and the question and changes nothing. The explain-then-act contract holds whether a person or an agent is driving.
+
+### Not built yet
+
+`api`, `event`, `config`, `example` as tests, screens other than dashboards, `ask` and `{placeholders}` in chats, `generate view` with a model, the `metal` and `webgpu` backends, and `budget` checks. The compiler reports which blocks of a file it did not use.
 
 ## Overview
 

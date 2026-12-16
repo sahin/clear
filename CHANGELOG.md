@@ -4,6 +4,20 @@ All notable changes to the Clear language specification will be documented in th
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Added
+
+- Compiler in `compiler/`, written in Rust: `clear check`, `emit`, `build`, `run`, `mcp`. Compiles `data`, `component`, dashboard `screen`, and `chat` to Rust and a native binary
+- Compiled apps serve a web interface and an MCP server, and come with `.mcp.json` and agent definitions
+- `row` lines in `data` blocks
+- `spec/style-vocabulary.tsv`, read by both the compiler and the website
+- `examples/crm.clear`, a whole product that runs directly
+
+- Draft interface layer for v0.2 (`spec/interface.md`): `chat` and `component` keywords, dashboards, `filter` and `filter to`, `generate view`, and `render` and `budget` in `deploy`
+- 3 example files: dashboard, chat workflow, components
+- Rebuilt website in `website/` (not yet deployed), built from the spec and examples, with a playground that interprets `component`, `screen`, and `chat`
+
 ## [0.1.0] — 2025-06-16
 
 ### Added

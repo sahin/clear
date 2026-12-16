@@ -22,3 +22,6 @@ target/
 # Environment
 .env
 .env.local
+
+# App data written by compiled Clear apps
+*.data.json

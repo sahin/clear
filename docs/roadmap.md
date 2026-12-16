@@ -1,15 +1,15 @@
 # Roadmap
 
-## Current: v0.1 — Language Design
+## Current: v0.2 — Language Design and First Compiler
 
-The specification is being written. No tooling exists yet.
+The specification is a draft. A first compiler exists in `compiler/`; see [spec/execution.md](../spec/execution.md) for what it covers.
 
 | Milestone | Status |
 |-----------|--------|
 | Core keywords defined | Done |
 | Syntax rules formalized | In progress |
 | Type system specified | In progress |
-| 10+ real-world examples | Done |
+| Real-world examples | Done |
 | Website live | Done |
 
 ## Next: v0.2 — Parser & Validator
@@ -18,12 +18,14 @@ Build a parser that can read `.clear` files and validate them against the spec.
 
 | Milestone | Status |
 |-----------|--------|
-| Tokenizer | Planned |
-| AST definition | Planned |
-| Parser implementation | Planned |
-| Validation rules | Planned |
-| Error messages | Planned |
-| CLI: `clear check <file>` | Planned |
+| Parser | Done |
+| Validation for `data`, `component`, dashboard `screen`, `chat` | Done |
+| Validation for the other keywords | Planned |
+| Error messages with line and suggestion | Done |
+| CLI: `clear check <file>` | Done |
+| Interface layer spec: `chat`, `component`, dashboards, generated views | Drafted |
+| Explain-then-act validation for `chat` | Done |
+| Style vocabulary validation for `component` | Done |
 
 ## v0.3 — Code Generation
 
@@ -31,10 +33,14 @@ Generate runnable code from validated `.clear` files.
 
 | Milestone | Status |
 |-----------|--------|
+| Rust target for `data`, `component`, dashboard `screen`, `chat` | Done |
+| Rust target for `flow`, `rule`, `skill`, `api`, `event` | Planned |
+| MCP server and agent definitions from any file | Done |
 | TypeScript target | Planned |
 | Cloudflare Workers target | Planned |
 | Docker target | Planned |
-| CLI: `clear build <file>` | Planned |
+| Tailwind CSS output for `component` | Done |
+| CLI: `clear build <file>` | Done |
 
 ## v0.4 — Runtime
 
@@ -44,7 +50,12 @@ Execute `.clear` files directly without a build step.
 |-----------|--------|
 | Interpreter | Planned |
 | Hot reload | Planned |
-| CLI: `clear run <file>` | Planned |
+| `chat` | Done |
+| `generate view` with a model | Planned |
+| Render backend `html` | Done |
+| Render backends `webgpu`, `metal` | Planned |
+| `budget` checks | Planned |
+| CLI: `clear run <file>` | Done (builds, then runs) |
 | REPL: `clear playground` | Planned |
 
 ## v0.5 — Developer Experience

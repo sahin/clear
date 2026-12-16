@@ -1,0 +1,71 @@
+product DesignSystem
+    name "Components in English"
+    version "0.2-draft"
+    description "Reusable components whose styling is written in English and emitted as Tailwind classes"
+
+component StatCard
+    input label (string)
+    input value (string)
+    input change (float, optional)
+    looks
+        white background, thin border, rounded corners
+        comfortable padding, stacked, small gap
+    contains
+        text label
+            small, muted, medium weight
+        text value
+            extra large, bold
+        badge change
+            format percent
+            green when change >= 0
+            red when change < 0
+
+component Notice
+    input title (string)
+    input body (string)
+    looks
+        subtle background, thin border, very rounded corners
+        comfortable padding, stacked, small gap
+    contains
+        heading title
+            large, bold
+        text body
+            small, muted
+        row
+            small gap
+            button "Review"
+                accent background, light text, rounded corners, small, medium weight
+            button "Dismiss"
+                white background, thin border, rounded corners, small, medium weight
+
+component Tag
+    input value (string)
+    looks
+        pill shape, fits content, blue, tiny, medium weight, uppercase
+    contains
+        text value
+
+screen Gallery
+    title "Components"
+    layout dashboard 2 columns
+
+    section cards
+        show "$48,200" as StatCard
+            label "Monthly revenue"
+            change 0.124
+        show "312" as StatCard
+            label "Open tickets"
+            change -0.031
+
+    section messages
+        show "Three invoices need review" as Notice
+            title "Three invoices need review"
+            body "They were flagged because the amount differs from the purchase order."
+            span 2 columns
+
+    section tags
+        show "Enterprise" as Tag
+        show "Beta" as Tag
+
+deploy web
+    render html

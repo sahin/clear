@@ -1,0 +1,329 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Clear — the spec is the code</title>
+<meta name="description" content="Clear is a language for describing a whole product in structured English. The compiler turns one file into Rust and a native app with a web interface and an MCP server.">
+<meta property="og:title" content="Clear — the spec is the code">
+<meta property="og:description" content="Describe a product in structured English. The compiler turns it into Rust and a native app.">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://sahin.io/clear/">
+<meta name="theme-color" content="#fafafa">
+<link rel="canonical" href="https://sahin.io/clear/">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%232563eb'/%3E%3Cpath d='M9 11l6 5-6 5M17 21h6' stroke='white' stroke-width='2.5' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+<style>/*__CSS__*/</style>
+</head>
+<body class="bg-[#fafafa] font-sans text-gray-900 antialiased">
+<a href="#main" class="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50 focus:rounded-lg focus:bg-white focus:px-4 focus:py-2 focus:shadow-lg">Skip to content</a>
+
+<header class="sticky top-0 z-40 border-b border-gray-200 bg-[#fafafa]/90 backdrop-blur">
+    <div class="mx-auto flex h-14 max-w-6xl items-center gap-6 px-5">
+        <a href="#" class="flex items-center gap-2 font-semibold">
+            <span class="grid h-7 w-7 place-items-center rounded-md bg-blue-600 font-mono text-sm text-white" aria-hidden="true">&gt;_</span>
+            Clear
+        </a>
+        <span class="rounded-full border border-gray-300 px-2 py-0.5 font-mono text-xs text-gray-600">v0.2 draft</span>
+        <nav aria-label="Sections" class="ml-auto hidden items-center gap-5 text-sm text-gray-600 md:flex">
+            <a class="hover:text-gray-900" href="#why">Why</a>
+            <a class="hover:text-gray-900" href="#keywords">Keywords</a>
+            <a class="hover:text-gray-900" href="#compiler">Compiler</a>
+            <a class="hover:text-gray-900" href="#interface">Interface</a>
+            <a class="hover:text-gray-900" href="#playground">Playground</a>
+            <a class="hover:text-gray-900" href="#examples">Examples</a>
+            <a class="hover:text-gray-900" href="#status">Status</a>
+        </nav>
+        <a href="https://github.com/sahin/clear" class="ml-auto rounded-lg bg-gray-900 px-3.5 py-1.5 text-sm font-medium text-white hover:bg-gray-700 md:ml-0">GitHub</a>
+    </div>
+</header>
+
+<main id="main">
+
+<section class="mx-auto grid max-w-6xl items-center gap-10 px-5 py-16 lg:grid-cols-2 lg:py-24">
+    <div>
+        <h1 class="text-5xl font-bold tracking-tight sm:text-6xl">The spec<br><span class="text-blue-600">is the code.</span></h1>
+        <p class="mt-6 max-w-xl text-lg leading-8 text-gray-700">Clear is a language for describing a whole product in structured English. The compiler turns one <code class="font-mono text-base">.clear</code> file into Rust, and Rust into a native app: a web interface for people and an MCP server for agents.</p>
+        <p class="mt-4 max-w-xl text-sm leading-6 text-gray-600">Clear is early. The compiler handles data, components, dashboards, and chats today. Flows, rules, and skills are not compiled yet: their English is handed to the generated agent as instructions.</p>
+        <div class="mt-8 flex flex-wrap gap-3">
+            <a href="#compiler" class="rounded-lg bg-gray-900 px-5 py-2.5 text-sm font-medium text-white hover:bg-gray-700">See it compile</a>
+            <a href="#playground" class="rounded-lg border border-gray-300 bg-white px-5 py-2.5 text-sm font-medium hover:border-gray-400">Try the playground</a>
+            <a href="https://github.com/sahin/clear/tree/main/spec" class="rounded-lg border border-gray-300 bg-white px-5 py-2.5 text-sm font-medium hover:border-gray-400">Read the spec</a>
+        </div>
+        <dl class="mt-10 grid max-w-md grid-cols-3 divide-x divide-gray-200 rounded-xl border border-gray-200 bg-white text-center">
+            <div class="p-4"><dd class="text-2xl font-semibold">__KEYWORD_COUNT__</dd><dt class="text-xs text-gray-500">keywords</dt></div>
+            <div class="p-4"><dd class="text-2xl font-semibold">1</dd><dt class="text-xs text-gray-500">file per product</dt></div>
+            <div class="p-4"><dd class="text-2xl font-semibold">__EXAMPLE_COUNT__</dd><dt class="text-xs text-gray-500">worked examples</dt></div>
+        </dl>
+    </div>
+    <figure class="min-w-0 overflow-hidden rounded-xl border border-gray-200 bg-white shadow-sm">
+        <figcaption class="flex items-center justify-between border-b border-gray-200 px-4 py-2.5 font-mono text-xs text-gray-500">
+            <span>notification-service.clear</span><span>spec · implementation · tests</span>
+        </figcaption>
+        <pre class="code p-5" data-highlight>product NotificationService
+    name "Notification Service"
+    version "0.1"
+
+screen Preferences
+    title "Notification Preferences"
+    field channels
+        type multi-select
+        options ["email", "sms", "push", "slack"]
+        default ["email"]
+
+flow SendNotification
+    trigger event.new_notification
+    step validate
+        check recipient exists
+        check channel is enabled
+    step deliver
+        route to channel handler
+        retry 3 times with backoff
+
+example "Disabled channel is skipped"
+    given recipient has sms disabled
+    when a notification is sent by sms
+    then nothing is delivered</pre>
+    </figure>
+</section>
+
+<section id="why" class="border-y border-gray-200 bg-white">
+    <div class="mx-auto max-w-6xl px-5 py-16">
+        <h2 class="text-3xl font-bold tracking-tight">Fewer steps between the idea and the machine</h2>
+        <p class="mt-3 max-w-2xl text-gray-700">Every hand-off between documents is a place where what was meant and what was built come apart. Clear removes the hand-offs by making the specification the thing that runs.</p>
+        <div class="mt-8 grid gap-4 font-mono text-sm">
+            <div class="rounded-xl border border-gray-200 p-5">
+                <div class="mb-3 font-sans text-xs font-medium uppercase tracking-wide text-gray-500">Today</div>
+                <div class="flex flex-wrap items-center gap-x-2 gap-y-2 text-gray-600">
+                    <span>Idea</span><span aria-hidden="true">→</span><span>PRD</span><span aria-hidden="true">→</span><span>Design</span><span aria-hidden="true">→</span><span>Spec</span><span aria-hidden="true">→</span><span>Code</span><span aria-hidden="true">→</span><span>Build</span><span aria-hidden="true">→</span><span>Machine code</span>
+                </div>
+            </div>
+            <div class="rounded-xl border border-blue-200 bg-blue-50 p-5">
+                <div class="mb-3 font-sans text-xs font-medium uppercase tracking-wide text-blue-700">With Clear</div>
+                <div class="flex flex-wrap items-center gap-x-2 gap-y-2 font-medium text-blue-900">
+                    <span>Idea</span><span aria-hidden="true">→</span><span>Clear</span><span aria-hidden="true">→</span><span>Rust</span><span aria-hidden="true">→</span><span>Machine code</span>
+                </div>
+            </div>
+        </div>
+        <div class="mt-10 grid gap-8 sm:grid-cols-3">
+            <div><h3 class="font-semibold">One artifact</h3><p class="mt-2 text-sm leading-6 text-gray-600">The file a product manager reads is the file that runs. There is no second document to keep in step.</p></div>
+            <div><h3 class="font-semibold">Readable by the whole team</h3><p class="mt-2 text-sm leading-6 text-gray-600">Indentation for structure, plain words for meaning. No braces, no semicolons, no framework to learn first.</p></div>
+            <div><h3 class="font-semibold">Written for agents</h3><p class="mt-2 text-sm leading-6 text-gray-600">Every statement has one interpretation, so an AI agent can read a file, reason about it, and change it safely.</p></div>
+        </div>
+    </div>
+</section>
+
+<section id="compiler" class="mx-auto max-w-6xl px-5 py-16">
+    <h2 class="text-3xl font-bold tracking-tight">English in, native app out</h2>
+    <p class="mt-3 max-w-2xl text-gray-700">The <code class="font-mono text-sm">clear</code> compiler is written in Rust and generates Rust. It checks the whole file first, then writes a crate and builds one binary with no runtime to install.</p>
+    <div class="mt-8 grid gap-6 lg:grid-cols-2">
+        <div class="min-w-0">
+            <pre class="code rounded-xl bg-gray-900 p-5 text-gray-100">$ clear run crm.clear
+Customer Desk v0.2
+  Compiled to Rust: 1 data block, 1 component, 1 screen, 1 chat
+  MCP tools: 8
+  Handed to the agent as instructions, not compiled:
+    flow MonthlyReview, rule CarefulChanges
+  Compiling...
+  Binary:  build/crm/target/release/crm
+  Agents:  .claude/agents/support.md
+  MCP:     build/crm/.mcp.json
+Customer Desk is running at http://127.0.0.1:4100</pre>
+            <p class="mt-3 text-sm leading-6 text-gray-600">Start a file with <code class="font-mono">#!/usr/bin/env clear</code>, make it executable, and the file itself runs the app.</p>
+        </div>
+        <div class="grid gap-4 sm:grid-cols-2">
+            <div class="rounded-xl border border-gray-200 bg-white p-5"><h3 class="font-semibold">Typed Rust</h3><p class="mt-2 text-sm leading-6 text-gray-600"><code class="font-mono">data</code> becomes structs and enums. <code class="font-mono">filter to status is not "churned"</code> becomes <code class="font-mono">r.status != CustomerStatus::Churned</code>.</p></div>
+            <div class="rounded-xl border border-gray-200 bg-white p-5"><h3 class="font-semibold">Errors before code</h3><p class="mt-2 text-sm leading-6 text-gray-600">A misspelt option, an unknown field, or a chat that acts without asking stops the build, with the line and a suggestion.</p></div>
+            <div class="rounded-xl border border-gray-200 bg-white p-5"><h3 class="font-semibold">An app for people</h3><p class="mt-2 text-sm leading-6 text-gray-600">The binary serves the dashboards and chats in a browser, and keeps its data in a file beside it.</p></div>
+            <div class="rounded-xl border border-gray-200 bg-white p-5"><h3 class="font-semibold">Tools for agents</h3><p class="mt-2 text-sm leading-6 text-gray-600">Run the same binary with <code class="font-mono">mcp</code> and every data block, screen, and chat intent is an MCP tool. Agent definitions are written next to it.</p></div>
+        </div>
+    </div>
+    <p class="mt-6 max-w-3xl text-sm leading-6 text-gray-600">Two tiers, stated plainly. What the compiler understands exactly becomes Rust and runs the same way every time. English it cannot yet compile, such as the steps of a <code class="font-mono">flow</code>, is listed in the build output and given to the agent to carry out with the compiled tools. The chat in the app matches messages by shared words; an agent connected over MCP chooses by meaning.</p>
+</section>
+
+<section id="keywords" class="border-t border-gray-200 bg-white"><div class="mx-auto max-w-6xl px-5 py-16">
+    <h2 class="text-3xl font-bold tracking-tight">__KEYWORD_COUNT__ keywords describe a product</h2>
+    <p class="mt-3 max-w-2xl text-gray-700">Each keyword starts a block and names something product teams already talk about. These are read from <a class="text-blue-600 underline" href="https://github.com/sahin/clear/blob/main/spec/keywords.md">spec/keywords.md</a> when this page is built.</p>
+    <div role="tablist" aria-label="Keywords" class="mt-6 flex flex-wrap gap-1 rounded-xl bg-gray-100 p-1"></div>
+    <div class="mt-4 grid gap-4 lg:grid-cols-[1fr_2fr]">
+        <p id="kw-about" class="text-gray-700"></p>
+        <pre id="kw-code" class="code min-w-0 rounded-xl border border-gray-200 bg-[#fafafa] p-5"></pre>
+    </div>
+</div></section>
+
+<section id="interface" class="border-y border-gray-200 bg-white">
+    <div class="mx-auto max-w-6xl px-5 py-16">
+        <p class="font-mono text-xs font-medium uppercase tracking-wide text-blue-600">Draft for v0.2, compiled today</p>
+        <h2 class="mt-2 text-3xl font-bold tracking-tight">The interface layer</h2>
+        <p class="mt-3 max-w-2xl text-gray-700">How a Clear product talks to people. Two new keywords, <code class="font-mono text-sm">chat</code> and <code class="font-mono text-sm">component</code>, plus dashboards, filters, generated views, and a choice of drawing backend. Full text in <a class="text-blue-600 underline" href="https://github.com/sahin/clear/blob/main/spec/interface.md">spec/interface.md</a>.</p>
+
+        <div class="mt-10 grid gap-10 lg:grid-cols-2">
+            <article class="min-w-0">
+                <h3 class="text-xl font-semibold">Chat workflows that explain, then act</h3>
+                <p class="mt-2 text-sm leading-6 text-gray-600">A <code class="font-mono">chat</code> matches what the user says to an intent and runs its steps. A chat that acts without first saying what it will do does not pass validation. Neither does one that changes data without asking.</p>
+                <ol class="mt-4 grid grid-cols-2 gap-2 text-sm sm:grid-cols-4">
+                    <li class="rounded-lg border border-gray-200 p-3"><div class="font-mono text-blue-600">explain</div><div class="mt-1 text-xs text-gray-600">Say what will happen</div></li>
+                    <li class="rounded-lg border border-gray-200 p-3"><div class="font-mono text-blue-600">confirm</div><div class="mt-1 text-xs text-gray-600">Wait for a yes</div></li>
+                    <li class="rounded-lg border border-gray-200 p-3"><div class="font-mono text-blue-600">do</div><div class="mt-1 text-xs text-gray-600">Make the change</div></li>
+                    <li class="rounded-lg border border-gray-200 p-3"><div class="font-mono text-blue-600">show</div><div class="mt-1 text-xs text-gray-600">Display the result</div></li>
+                </ol>
+                <pre class="code mt-4 rounded-xl border border-gray-200 bg-[#fafafa] p-5" data-highlight>chat Accounts
+    when user wants to pause a subscription
+        example "Pause Globex"
+        explain "I'll pause Globex. They are not billed while paused."
+        confirm "Pause Globex?"
+        do set Customer.status "paused" where name is "Globex"
+        show Customer as table
+            filter to name is "Globex"
+        undo within 10 minutes</pre>
+            </article>
+
+            <article class="min-w-0">
+                <h3 class="text-xl font-semibold">Components styled in English</h3>
+                <p class="mt-2 text-sm leading-6 text-gray-600">A <code class="font-mono">component</code> describes its look in phrases from a fixed vocabulary. On the web each phrase becomes Tailwind classes. An unknown phrase is an error that suggests the nearest known one.</p>
+                <pre class="code mt-4 rounded-xl border border-gray-200 bg-[#fafafa] p-5" data-highlight>component StatCard
+    input label (string)
+    input value (string)
+    looks
+        white background, thin border, rounded corners
+        comfortable padding, stacked, small gap
+    contains
+        text label
+            small, muted, medium weight
+        text value
+            extra large, bold
+    on phone
+        compact padding</pre>
+                <p class="mt-3 rounded-lg bg-gray-900 p-3 font-mono text-xs leading-5 text-gray-100">bg-white border border-gray-200 rounded-lg p-6 flex flex-col gap-2 max-sm:p-3</p>
+            </article>
+
+            <article class="min-w-0">
+                <h3 class="text-xl font-semibold">Dashboards and filters</h3>
+                <p class="mt-2 text-sm leading-6 text-gray-600">A dashboard is a <code class="font-mono">screen</code> with numbers, charts, and tables. <code class="font-mono">filter</code> is a control the user changes, and it narrows everything on the screen. <code class="font-mono">filter to</code> is a fixed condition on one view.</p>
+                <pre class="code mt-4 rounded-xl border border-gray-200 bg-[#fafafa] p-5" data-highlight>screen Overview
+    layout dashboard 3 columns
+    filter plan
+        type select
+        options from Customer.plan
+    section headline
+        show sum of Customer.mrr as StatCard
+            label "Monthly revenue"
+    section accounts
+        show Customer as table
+            filter to status is not "churned"
+            sort by mrr descending</pre>
+            </article>
+
+            <article class="min-w-0">
+                <h3 class="text-xl font-semibold">Generated views, kept in bounds</h3>
+                <p class="mt-2 text-sm leading-6 text-gray-600">For questions nobody wrote a screen for, an agent can compose one. It does not write HTML. It writes a Clear <code class="font-mono">screen</code> fragment using only the components and data you list, and the fragment is validated before anything is drawn. Pin a generated view and it becomes part of the file.</p>
+                <pre class="code mt-4 rounded-xl border border-gray-200 bg-[#fafafa] p-5" data-highlight>generate view
+    from components StatCard, CustomerCard
+    from data Customer
+    allow table, bar chart
+    allow filter, sort
+    never show Customer.card_number
+    limit 1 screen</pre>
+            </article>
+        </div>
+
+        <article class="mt-10 grid gap-6 rounded-xl border border-gray-200 p-6 lg:grid-cols-2">
+            <div class="min-w-0">
+                <h3 class="text-xl font-semibold">One description, several drawing backends</h3>
+                <p class="mt-2 text-sm leading-6 text-gray-600">Style phrases resolve to design tokens. The <code class="font-mono">html</code> backend writes those tokens as Tailwind classes. The <code class="font-mono">metal</code> backend draws the same tokens on the GPU for native macOS and iOS, and <code class="font-mono">webgpu</code> does so in the browser. A <code class="font-mono">budget</code> states how fast the product must be, and a build that misses it fails.</p>
+                <p class="mt-3 text-sm leading-6 text-gray-600">Only the <code class="font-mono">html</code> backend is built. <code class="font-mono">metal</code> and <code class="font-mono">webgpu</code> are specified and not implemented, and <code class="font-mono">budget</code> lines are not checked yet. The compiler says so when a file asks for them.</p>
+            </div>
+            <pre class="code min-w-0 rounded-xl border border-gray-200 bg-[#fafafa] p-5" data-highlight>deploy apple
+    platforms macos, ios
+    render metal
+    fallback webgpu, html
+    budget
+        first paint under 100 ms
+        frame under 8 ms
+        chat first response under 300 ms</pre>
+        </article>
+    </div>
+</section>
+
+<section id="playground" class="mx-auto max-w-6xl px-5 py-16">
+    <h2 class="text-3xl font-bold tracking-tight">Playground</h2>
+    <p class="mt-3 max-w-2xl text-gray-700">Edit the Clear on the left. The right side is drawn from it as you type. This runs <code class="font-mono text-sm">component</code>, <code class="font-mono text-sm">screen</code>, and <code class="font-mono text-sm">chat</code> blocks, using the rows written in the file. It is a JavaScript copy of part of the compiler, so you can try the language without installing anything.</p>
+    <div id="pg-presets" class="mt-6">
+        <div role="tablist" aria-label="Starting example" class="flex flex-wrap gap-1 rounded-xl bg-gray-100 p-1">
+            <button role="tab" data-value="crm.clear" class="tab">Whole product</button>
+            <button role="tab" data-value="dashboard.clear" class="tab">Dashboard with filters</button>
+            <button role="tab" data-value="chat-workflow.clear" class="tab">Chat workflow</button>
+            <button role="tab" data-value="components.clear" class="tab">Components</button>
+        </div>
+    </div>
+    <div class="mt-4 grid gap-4 lg:grid-cols-2">
+        <div class="min-w-0 overflow-hidden rounded-xl border border-gray-200 bg-white">
+            <div class="border-b border-gray-200 px-4 py-2.5 font-mono text-xs text-gray-500">input.clear</div>
+            <textarea id="pg-editor" spellcheck="false" autocapitalize="off" autocomplete="off" aria-label="Clear source" class="code block h-[38rem] w-full resize-y bg-white p-4 outline-none"></textarea>
+        </div>
+        <div class="min-w-0 overflow-hidden rounded-xl border border-gray-200 bg-white">
+            <div id="pg-views" class="border-b border-gray-200 px-2 py-1.5">
+                <div role="tablist" aria-label="Output" class="flex gap-1">
+                    <button role="tab" data-value="preview" class="tab">Preview</button>
+                    <button role="tab" data-value="classes" class="tab">Tailwind classes</button>
+                    <button role="tab" data-value="problems" class="tab">Problems <span id="pg-count">0</span></button>
+                </div>
+            </div>
+            <div class="h-[38rem] overflow-y-auto p-4">
+                <div data-view="preview"><div id="pg-preview"></div></div>
+                <div data-view="classes" hidden><div id="pg-classes"></div></div>
+                <div data-view="problems" hidden><ul id="pg-problems" class="text-sm"></ul></div>
+            </div>
+            <div id="pg-meta" class="border-t border-gray-200 px-4 py-2 font-mono text-xs text-gray-500"></div>
+        </div>
+    </div>
+    <p class="mt-3 text-sm text-gray-600">Things to try: change <code class="font-mono">rounded corners</code> to <code class="font-mono">round corners</code> and open Problems. In the chat example, delete an <code class="font-mono">explain</code> line. The playground draws with the <code class="font-mono">html</code> backend whatever the <code class="font-mono">deploy</code> block says.</p>
+</section>
+
+<section id="examples" class="border-y border-gray-200 bg-white">
+    <div class="mx-auto max-w-6xl px-5 py-16">
+        <h2 class="text-3xl font-bold tracking-tight">Whole products, one file each</h2>
+        <p class="mt-3 max-w-2xl text-gray-700">These are the files in the repository's <a class="text-blue-600 underline" href="https://github.com/sahin/clear/tree/main/examples">examples</a> folder, included when this page is built.</p>
+        <div role="tablist" aria-label="Example files" class="mt-6 flex flex-wrap gap-1 rounded-xl bg-gray-100 p-1"></div>
+        <div class="mt-4 overflow-hidden rounded-xl border border-gray-200">
+            <pre id="ex-code" class="code max-h-[32rem] overflow-y-auto bg-[#fafafa] p-5" tabindex="0"></pre>
+            <div class="border-t border-gray-200 px-4 py-2 text-sm"><a id="ex-link" class="text-blue-600 underline" href="https://github.com/sahin/clear/tree/main/examples">View on GitHub</a></div>
+        </div>
+    </div>
+</section>
+
+<section id="status" class="mx-auto max-w-6xl px-5 py-16">
+    <h2 class="text-3xl font-bold tracking-tight">Where Clear is today</h2>
+    <p class="mt-3 max-w-2xl text-gray-700">What works, what is partial, and what is not built.</p>
+    <div class="mt-6 overflow-x-auto rounded-xl border border-gray-200 bg-white">
+        <table class="w-full text-left text-sm">
+            <thead class="border-b border-gray-200 text-xs uppercase tracking-wide text-gray-500"><tr><th class="px-4 py-3 font-medium">Part</th><th class="px-4 py-3 font-medium">What it covers</th><th class="px-4 py-3 font-medium">Status</th></tr></thead>
+            <tbody class="divide-y divide-gray-100">
+                <tr><td class="px-4 py-3">Language spec</td><td class="px-4 py-3">Keywords, syntax, types, interface layer</td><td class="px-4 py-3"><span class="rounded-full bg-amber-50 px-2 py-0.5 text-xs font-medium text-amber-700">Draft</span></td></tr>
+                <tr><td class="px-4 py-3">Compiler to Rust</td><td class="px-4 py-3"><code class="font-mono">data</code>, <code class="font-mono">component</code>, dashboard <code class="font-mono">screen</code>, <code class="font-mono">chat</code>, with <code class="font-mono">check</code>, <code class="font-mono">emit</code>, <code class="font-mono">build</code>, <code class="font-mono">run</code></td><td class="px-4 py-3"><span class="rounded-full bg-emerald-50 px-2 py-0.5 text-xs font-medium text-emerald-700">Works</span></td></tr>
+                <tr><td class="px-4 py-3">Compiled app</td><td class="px-4 py-3">Web interface, MCP server over stdio, saved data, agent definitions</td><td class="px-4 py-3"><span class="rounded-full bg-emerald-50 px-2 py-0.5 text-xs font-medium text-emerald-700">Works</span></td></tr>
+                <tr><td class="px-4 py-3">Agent tier</td><td class="px-4 py-3"><code class="font-mono">flow</code>, <code class="font-mono">rule</code>, <code class="font-mono">skill</code> passed to the agent as instructions, not compiled</td><td class="px-4 py-3"><span class="rounded-full bg-blue-50 px-2 py-0.5 text-xs font-medium text-blue-700">Partial</span></td></tr>
+                <tr><td class="px-4 py-3">Not built</td><td class="px-4 py-3"><code class="font-mono">api</code>, <code class="font-mono">event</code>, <code class="font-mono">config</code>, <code class="font-mono">example</code> as tests, other screen layouts, <code class="font-mono">generate view</code> with a model, <code class="font-mono">metal</code> and <code class="font-mono">webgpu</code>, <code class="font-mono">budget</code> checks, editor support</td><td class="px-4 py-3"><span class="rounded-full bg-gray-100 px-2 py-0.5 text-xs font-medium text-gray-600">Planned</span></td></tr>
+            </tbody>
+        </table>
+    </div>
+    <div class="mt-8 flex flex-wrap items-center gap-3">
+        <a href="https://github.com/sahin/clear/discussions" class="rounded-lg bg-gray-900 px-5 py-2.5 text-sm font-medium text-white hover:bg-gray-700">Propose a change</a>
+        <a href="https://github.com/sahin/clear/blob/main/docs/roadmap.md" class="rounded-lg border border-gray-300 bg-white px-5 py-2.5 text-sm font-medium hover:border-gray-400">Full roadmap</a>
+        <span class="text-sm text-gray-600">The language is early, so proposals change its shape.</span>
+    </div>
+</section>
+
+</main>
+
+<footer class="border-t border-gray-200">
+    <div class="mx-auto flex max-w-6xl flex-wrap items-center gap-x-6 gap-y-2 px-5 py-8 text-sm text-gray-600">
+        <span>Clear is MIT licensed. Created by <a class="underline" href="https://github.com/sahin">Sahin</a> at <a class="underline" href="https://lovie.co">Lovie</a>.</span>
+        <a class="underline sm:ml-auto" href="https://github.com/sahin/clear">Repository</a>
+        <a class="underline" href="https://github.com/sahin/clear/tree/main/spec">Specification</a>
+        <a class="underline" href="https://github.com/sahin/clear/issues">Issues</a>
+    </div>
+</footer>
+
+<script>/*__JS__*/</script>
+</body>
+</html>

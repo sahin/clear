@@ -1,0 +1,21 @@
+@import "tailwindcss";
+@source "./index.html";
+@source "./app.js";
+/*__SAFELIST__*/
+
+@theme {
+    --font-sans: Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+html { scroll-behavior: smooth; scroll-padding-top: 5rem; }
+@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
+
+.tab {
+    @apply rounded-lg border border-transparent px-3 py-1.5 text-sm text-gray-600 cursor-pointer whitespace-nowrap;
+}
+.tab:hover { @apply text-gray-900 bg-gray-100; }
+.tab[aria-selected="true"] { @apply border-gray-200 bg-white text-blue-600 font-medium shadow-sm; }
+.code { @apply font-mono text-[13px] leading-6 whitespace-pre overflow-x-auto; tab-size: 4; font-variant-ligatures: none; }
+code, pre, .font-mono { font-variant-ligatures: none; }
+:focus-visible { outline: 2px solid var(--color-blue-600); outline-offset: 2px; }

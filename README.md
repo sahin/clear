@@ -44,16 +44,40 @@ Created by [Sahin](https://github.com/sahin) at [Lovie](https://lovie.com) — a
 
 ## Status
 
-Clear is in **v0.1** — active language design. The specification is being written. No compiler or runtime exists yet.
+Clear is early. The specification is a draft, and a first compiler exists: it turns the `data`, `component`, dashboard `screen`, and `chat` parts of a file into Rust and a native app. The other keywords are specified and not compiled yet.
 
 | Artifact | Status |
 |----------|--------|
 | Language spec | Draft (see `spec/`) |
-| Examples | 10+ real-world use cases (see `examples/`) |
-| Website | Live at [sahin.io/clear](https://sahin.io/clear) |
-| CLI | Planned |
+| Examples | 10 use cases (see `examples/`) |
+| Interface layer | Draft for v0.2 (see `spec/interface.md`) |
+| Website | Live at [sahin.io/clear](https://sahin.io/clear). Rebuilt version in `website/`, not yet deployed |
+| Compiler (`compiler/`) | Works for `data`, `component`, dashboard `screen`, `chat` |
+| Compiled app | Web interface and MCP server in one binary |
+| `flow`, `rule`, `skill` | Not compiled. Handed to the generated agent as instructions |
+| `api`, `event`, `config`, `example` as tests | Planned |
+| Metal and WebGPU rendering | Specified, not built |
 | VS Code extension | Planned |
-| Runtime | Planned |
+
+## Try It
+
+You need a [Rust toolchain](https://rustup.rs).
+
+```sh
+cargo install --path compiler
+clear run examples/crm.clear
+```
+
+That compiles the file to Rust, builds a native binary, and starts it at http://127.0.0.1:4100. The same binary run with `mcp` is an MCP server, and the build writes `.mcp.json` and agent definitions next to it.
+
+```sh
+clear check examples/crm.clear   # find every problem, write nothing
+clear emit  examples/crm.clear   # print the generated Rust
+```
+
+A file that starts with `#!/usr/bin/env clear` can be made executable and run directly: `./examples/crm.clear`.
+
+What the compiler can turn into Rust, it does. What it cannot yet, such as the steps of a `flow`, it lists and hands to the agent as instructions. See [spec/execution.md](spec/execution.md).
 
 ## Quick Look
 
@@ -108,9 +132,37 @@ Clear uses **12 keywords** to describe entire systems:
 | `config` | Environment and settings |
 | `deploy` | Infrastructure targets |
 
+## Interface Layer (Draft for v0.2)
+
+A proposal for how a Clear product talks to people. It adds two keywords, `chat` and `component`, and extends `screen` and `deploy`. See [spec/interface.md](spec/interface.md).
+
+| Feature | What you write |
+|---------|----------------|
+| Chat workflows | `chat` intents whose steps are `explain`, `confirm`, `do`, `show`. A chat must say what it will do before it acts |
+| Components in English | `component` blocks styled with phrases such as `rounded corners, comfortable padding`, emitted as Tailwind classes |
+| Dashboards and filters | `layout dashboard`, `filter` controls, and `filter to` conditions on a `screen` |
+| Generated views | `generate view`, where an agent composes a screen from the components and data you list |
+| Rendering | `render html` in `deploy`. `webgpu`, `metal`, and `budget` are specified and not built |
+
+```clear
+chat Accounts
+    when user wants to pause a subscription
+        example "Pause Globex"
+        explain "I'll pause Globex. They are not billed while paused."
+        confirm "Pause Globex?"
+        do set Customer.status "paused" where name is "Globex"
+        show Customer as table
+            filter to name is "Globex"
+```
+
 ## Examples
 
 See the [`examples/`](examples/) directory for complete use cases:
+
+- [Whole Product: dashboard, chat, agent](examples/crm.clear) (v0.2 draft, runnable)
+- [Dashboard with Filters](examples/dashboard.clear) (v0.2 draft)
+- [Chat Workflow](examples/chat-workflow.clear) (v0.2 draft)
+- [Components in English](examples/components.clear) (v0.2 draft)
 
 - [Customer Support Agent](examples/support-agent.clear)
 - [REST API](examples/rest-api.clear)
@@ -124,6 +176,20 @@ See the [`examples/`](examples/) directory for complete use cases:
 - [Language Specification](spec/README.md) — formal grammar and semantics
 - [Design Decisions](docs/design-decisions.md) — why Clear works this way
 - [Roadmap](docs/roadmap.md) — what's coming next
+
+## Website
+
+A rebuilt site is in [`website/`](website/). It is not yet deployed to sahin.io/clear. It builds to one self-contained `website/index.html`. The keyword reference and examples on the page are read from `spec/keywords.md` and `examples/` at build time, so the site cannot drift from the spec.
+
+```sh
+cd website
+npm install
+npm run build
+```
+
+The build also writes `compiler/assets/app.css`, the stylesheet embedded in every compiled app, so run it after changing `spec/style-vocabulary.tsv` or the runtime's markup.
+
+The playground on the page interprets `component`, `screen`, and `chat` blocks in the browser. It is a JavaScript copy of part of the compiler, not the compiler itself.
 
 ## Contributing
 
