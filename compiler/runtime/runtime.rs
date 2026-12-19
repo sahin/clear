@@ -2,7 +2,7 @@
 // It serves the app's screens and chats over HTTP and its tools over MCP (stdio).
 // Everything specific to one product lives in the generated main.rs.
 
-use crate::{Store, CHATS, PRODUCT, SCREENS};
+use crate::{core, Store, CHATS, PRODUCT, SCREENS};
 use serde_json::{json, Value};
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
@@ -714,12 +714,21 @@ pub fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
         Some("mcp") => mcp(),
+        Some("run") => match crate::clear_main() {
+            Some(code) => std::process::exit(code),
+            None => {
+                eprintln!("This product has no \"function main\" to run.");
+                std::process::exit(2);
+            }
+        },
+        // A file that is only a program runs its main function.
+        None if SCREENS.is_empty() && CHATS.is_empty() && crate::HAS_MAIN => std::process::exit(crate::clear_main().unwrap_or(0)),
         Some("serve") | None => {
             let port = args.iter().position(|a| a == "--port").and_then(|i| args.get(i + 1)).and_then(|p| p.parse().ok()).unwrap_or(4100);
             serve(port)
         }
         Some(other) => {
-            eprintln!("Unknown command \"{other}\". Use: serve [--port N] or mcp");
+            eprintln!("Unknown command \"{other}\". Use: run, serve [--port N] or mcp");
             std::process::exit(2);
         }
     }

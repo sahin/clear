@@ -12,6 +12,24 @@ The specification is a draft. A first compiler exists in `compiler/`; see [spec/
 | Real-world examples | Done |
 | Website live | Done |
 
+## v0.3 — Core Language
+
+A general-purpose core, compiled to Rust. See [spec/core.md](../spec/core.md).
+
+| Milestone | Status |
+|-----------|--------|
+| Functions, typed values, type checking | Done |
+| `choice` and exhaustive `match` | Done |
+| `maybe`, and failure with `try`, `otherwise`, `attempt` | Done |
+| Tasks and channels | Done |
+| `anything` | Done |
+| Functions as MCP tools | Done |
+| Functions that read and change stored data | Planned |
+| Calling functions from `chat`, `flow` and `screen` | Planned |
+| Closures, generic functions, interfaces | Planned |
+| Modules and a standard library | Planned |
+| Removing unneeded copies; lightweight tasks | Planned |
+
 ## Next: v0.2 — Parser & Validator
 
 Build a parser that can read `.clear` files and validate them against the spec.

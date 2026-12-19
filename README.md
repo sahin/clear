@@ -49,10 +49,11 @@ Clear is early. The specification is a draft, and a first compiler exists: it tu
 | Artifact | Status |
 |----------|--------|
 | Language spec | Draft (see `spec/`) |
-| Examples | 10 use cases (see `examples/`) |
+| Examples | 12 use cases (see `examples/`) |
 | Interface layer | Draft for v0.2 (see `spec/interface.md`) |
 | Website | Live at [sahin.io/clear](https://sahin.io/clear). Rebuilt version in `website/`, not yet deployed |
-| Compiler (`compiler/`) | Works for `data`, `component`, dashboard `screen`, `chat` |
+| Compiler (`compiler/`) | Works for `function`, `choice`, `data`, `component`, dashboard `screen`, `chat` |
+| Core language | Draft for v0.3 (see `spec/core.md`). No modules or standard library yet |
 | Compiled app | Web interface and MCP server in one binary |
 | `flow`, `rule`, `skill` | Not compiled. Handed to the generated agent as instructions |
 | `api`, `event`, `config`, `example` as tests | Planned |
@@ -78,6 +79,47 @@ clear emit  examples/crm.clear   # print the generated Rust
 A file that starts with `#!/usr/bin/env clear` can be made executable and run directly: `./examples/crm.clear`.
 
 What the compiler can turn into Rust, it does. What it cannot yet, such as the steps of a `flow`, it lists and hands to the agent as instructions. See [spec/execution.md](spec/execution.md).
+
+## The Core Language (Draft for v0.3)
+
+Clear also has a general-purpose core, for when a product needs logic of its own. It takes safety from Rust and simplicity and concurrency from Go, and writes both in English. See [spec/core.md](spec/core.md).
+
+```clear
+choice Shape
+    circle with radius (float)
+    rectangle with width (float), height (float)
+    point
+
+function area
+    takes shape (Shape)
+    gives float
+    match shape
+        when circle
+            give 3.14159 * radius * radius
+        when rectangle
+            give width * height
+        when point
+            give 0.0
+
+function main
+    let shapes be [circle with radius 2, rectangle with width 30, height 4, point]
+    for each shape in shapes
+        say area with shape shape
+```
+
+| You get | How |
+|---------|-----|
+| No null | `maybe`, handled with `match` or `otherwise` |
+| Errors you cannot ignore | `can fail`, `try`, `otherwise`, `attempt` |
+| Choices checked for completeness | `choice` and exhaustive `match` |
+| Safe background work | `start`, `wait for`, channels. Tasks share nothing |
+| No ownership rules to learn | Values are never shared, so there are no lifetimes |
+| Dynamic data | `anything` |
+
+```sh
+clear run examples/shapes.clear
+clear run examples/workers.clear
+```
 
 ## Quick Look
 
@@ -160,6 +202,8 @@ chat Accounts
 See the [`examples/`](examples/) directory for complete use cases:
 
 - [Whole Product: dashboard, chat, agent](examples/crm.clear) (v0.2 draft, runnable)
+- [Shapes: functions, choices, failure](examples/shapes.clear) (v0.3 draft, runnable)
+- [Workers: tasks, channels, anything](examples/workers.clear) (v0.3 draft, runnable)
 - [Dashboard with Filters](examples/dashboard.clear) (v0.2 draft)
 - [Chat Workflow](examples/chat-workflow.clear) (v0.2 draft)
 - [Components in English](examples/components.clear) (v0.2 draft)

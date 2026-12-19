@@ -22,7 +22,7 @@ pub fn slug(s: &str) -> String {
     snake(s).replace('_', "-")
 }
 
-fn pascal(s: &str) -> String {
+pub fn pascal(s: &str) -> String {
     let mut out = String::new();
     let mut upper = true;
     for c in s.chars() {
@@ -39,7 +39,7 @@ fn pascal(s: &str) -> String {
     out
 }
 
-fn field_ident(name: &str) -> String {
+pub fn field_ident(name: &str) -> String {
     const RESERVED: &[&str] = &["type", "ref", "match", "move", "use", "fn", "mod", "loop", "where", "in", "as", "box", "dyn", "impl", "enum", "struct", "trait", "true", "false", "const", "static", "pub", "let", "mut", "if", "else", "for", "while", "return", "break", "continue", "async", "await", "unsafe", "extern", "yield", "final", "override", "macro", "try", "abstract", "become", "do", "priv", "typeof", "unsized", "virtual"];
     let s = snake(name);
     if RESERVED.contains(&s.as_str()) { format!("r#{s}") } else { s }
@@ -53,7 +53,7 @@ fn f64_lit(n: f64) -> String {
     format!("{n:?}_f64")
 }
 
-fn enum_name(data: &str, field: &str) -> String {
+pub fn enum_name(data: &str, field: &str) -> String {
     format!("{data}{}", pascal(field))
 }
 
@@ -73,7 +73,7 @@ fn lit_expr(data: &str, f: &Field, v: &Lit) -> String {
     }
 }
 
-fn default_expr(data: &str, f: &Field) -> String {
+pub fn default_expr(data: &str, f: &Field) -> String {
     match (&f.default, &f.ty) {
         (Some(v), _) => lit_expr(data, f, v),
         (None, Ty::Str) => "String::new()".to_string(),
@@ -121,7 +121,7 @@ fn gen_data(d: &Data, o: &mut String) {
             let _ = writeln!(o, "            other => Err(format!(\"{} must be one of {}; got \\\"{{other}}\\\"\")),\n        }}\n    }}\n}}\n", f.name, options.join(", "));
         }
     }
-    let _ = writeln!(o, "#[derive(Clone, Debug)]\npub struct {} {{", d.name);
+    let _ = writeln!(o, "#[derive(Clone, Debug, PartialEq)]\npub struct {} {{", d.name);
     for f in &d.fields {
         let ty = match &f.ty {
             Ty::Str => "String".to_string(),
@@ -234,6 +234,24 @@ fn gen_store(m: &Model, o: &mut String) {
         let s = snake(&d.name);
         let _ = writeln!(o, "    tools.push(ToolDef {{\n        name: String::from(\"list_{s}\"),\n        description: String::from(\"Lists {} rows. Any field may be given to keep only rows with that value.\"),\n        schema: json!({{ \"type\": \"object\", \"properties\": {{ {props}\"limit\": {{ \"type\": \"integer\" }} }} }}),\n        call: Box::new(|app, args| Ok(runtime::list_rows(&app.store.{s}, {}::FIELDS, args))),\n    }});", d.name, d.name);
         let _ = writeln!(o, "    tools.push(ToolDef {{\n        name: String::from(\"add_{s}\"),\n        description: String::from(\"Adds one {} row. The row is checked against the data block and refused if it does not fit.\"),\n        schema: json!({{ \"type\": \"object\", \"properties\": {{ {props} }}, \"required\": {} }}),\n        call: Box::new(|app, args| {{\n            let row = {}::from_json(args)?;\n            app.store.{s}.push(row);\n            app.save();\n            Ok(json!({{ \"added\": true, \"total\": app.store.{s}.len() }}))\n        }}),\n    }});", d.name, str_slice(&required).trim_start_matches('&'), d.name);
+    }
+    // A function whose inputs are plain values is a tool too.
+    for f in m.functions.iter().filter(|f| tool_function(f)) {
+        let (mut props, mut reads) = (String::new(), Vec::new());
+        for (p, t) in &f.params {
+            let (schema, read) = match t {
+                crate::lang::Ty::Int => ("integer", format!("args[{0}].as_i64().ok_or_else(|| String::from(\"{p} must be a whole number\"))?", q(p))),
+                crate::lang::Ty::Float => ("number", format!("args[{0}].as_f64().ok_or_else(|| String::from(\"{p} must be a number\"))?", q(p))),
+                crate::lang::Ty::Bool => ("boolean", format!("args[{0}].as_bool().ok_or_else(|| String::from(\"{p} must be true or false\"))?", q(p))),
+                _ => ("string", format!("args[{0}].as_str().map(String::from).ok_or_else(|| String::from(\"{p} must be text\"))?", q(p))),
+            };
+            let _ = write!(props, "{}: {{ \"type\": \"{schema}\" }}, ", q(p));
+            reads.push(read);
+        }
+        let required: Vec<String> = f.params.iter().map(|(p, _)| p.clone()).collect();
+        let call = format!("f_{}({})", f.name, reads.join(", "));
+        let call = if f.can_fail { format!("{call}?") } else { call };
+        let _ = writeln!(o, "    tools.push(ToolDef {{\n        name: String::from(\"run_{0}\"),\n        description: String::from(\"Runs the function {0} from the .clear file and gives its result.\"),\n        schema: json!({{ \"type\": \"object\", \"properties\": {{ {props} }}, \"required\": {1} }}),\n        call: Box::new(|_app, args| Ok(core::ToAny::to_any(&{call}))),\n    }});", f.name, str_slice(&required).trim_start_matches('&'));
     }
     let _ = writeln!(o, "    tools\n}}\n");
 }
@@ -506,7 +524,7 @@ fn gen_chats(m: &Model, o: &mut String) {
 
 pub fn rust(m: &Model, source_name: &str) -> String {
     let mut o = String::new();
-    let _ = writeln!(o, "// Generated by the Clear compiler from {source_name}. Do not edit: change the .clear file and build again.\n#![allow(dead_code, unused_variables, unused_mut, unused_imports)]\n\nmod runtime;\n\nuse runtime::{{Cell, ChatDef, FilterDef, Filters, IntentDef, Product, Row, ScreenDef, StepOut, ToolDef, View}};\nuse serde_json::{{json, Value}};\n");
+    let _ = writeln!(o, "// Generated by the Clear compiler from {source_name}. Do not edit: change the .clear file and build again.\n#![allow(warnings)]\n\nmod core;\nmod runtime;\n\nuse runtime::{{Cell, ChatDef, FilterDef, Filters, IntentDef, Product, Row, ScreenDef, StepOut, ToolDef, View}};\nuse serde_json::{{json, Value}};\n");
     let _ = writeln!(o, "pub static PRODUCT: Product = Product {{ slug: {}, name: {}, version: {}, description: {} }};\n", q(&slug(&m.ident)), q(&m.name), q(&m.version), q(&m.description));
     for d in &m.data {
         gen_data(d, &mut o);
@@ -517,6 +535,8 @@ pub fn rust(m: &Model, source_name: &str) -> String {
     }
     gen_screens(m, &mut o);
     gen_chats(m, &mut o);
+    let sym = crate::types::symbols(m, &m.functions, &m.choices, &mut Vec::new());
+    o.push_str(&crate::emit::rust(m, &sym, &m.functions, &m.choices));
     o.push_str("fn main() {\n    runtime::main();\n}\n");
     o
 }
@@ -528,12 +548,29 @@ pub fn cargo_toml(m: &Model) -> String {
     )
 }
 
+/// A function can be an MCP tool when it takes plain values and gives something that can be shown.
+fn tool_function(f: &crate::lang::Function) -> bool {
+    use crate::lang::Ty;
+    fn shown(t: &Ty) -> bool {
+        match t {
+            Ty::Str | Ty::Int | Ty::Float | Ty::Bool | Ty::Any | Ty::Record(_) => true,
+            Ty::List(t) | Ty::Maybe(t) => shown(t),
+            Ty::Map(_, v) => shown(v),
+            _ => false,
+        }
+    }
+    f.name != "main" && f.params.iter().all(|(_, t)| matches!(t, Ty::Str | Ty::Int | Ty::Float | Ty::Bool)) && shown(&f.gives)
+}
+
 /// Names of every MCP tool the app exposes, in the same order the runtime builds them.
 pub fn tool_names(m: &Model) -> Vec<String> {
     let mut out = Vec::new();
     for d in &m.data {
         out.push(format!("list_{}", snake(&d.name)));
         out.push(format!("add_{}", snake(&d.name)));
+    }
+    for f in m.functions.iter().filter(|f| tool_function(f)) {
+        out.push(format!("run_{}", f.name));
     }
     for s in &m.screens {
         out.push(format!("view_{}", snake(&s.name)));

@@ -4,7 +4,7 @@ use crate::parse::{err, nearest, split_commas, unquote, Diag, Node};
 use std::collections::BTreeMap;
 
 pub const KEYWORDS: &[&str] = &[
-    "product", "data", "screen", "flow", "rule", "example", "agent", "skill", "api", "event", "config", "deploy", "chat", "component",
+    "product", "data", "screen", "flow", "rule", "example", "agent", "skill", "api", "event", "config", "deploy", "chat", "component", "function", "choice",
 ];
 
 #[derive(Clone, Debug, PartialEq)]
@@ -214,6 +214,8 @@ pub struct Model {
     pub agents: Vec<Agent>,
     pub prose: Vec<Prose>,
     pub render: Vec<String>,
+    pub functions: Vec<crate::lang::Function>,
+    pub choices: Vec<crate::lang::Choice>,
 }
 
 impl Model {
@@ -782,6 +784,33 @@ pub fn build(nodes: &[Node], diags: &mut Vec<Diag>) -> Model {
             m.components.push(component_block(name, node, &vocab, diags));
         }
     }
+    // What each function, choice option and data block takes after "with", gathered before any body is parsed.
+    let mut labels = crate::lang::Labels::new();
+    for d in &m.data {
+        labels.insert(d.name.clone(), d.fields.iter().map(|f| f.name.clone()).collect());
+    }
+    for (kw, name, node) in &blocks {
+        if *kw == "function" {
+            let takes = node.children.iter().find_map(|n| n.text.strip_prefix("takes ")).unwrap_or("");
+            labels.insert(name.to_string(), crate::lang::label_names(takes));
+        } else if *kw == "choice" {
+            for n in &node.children {
+                let (variant, rest) = n.text.split_once(" with ").unwrap_or((n.text.as_str(), ""));
+                labels.insert(variant.trim().to_string(), crate::lang::label_names(rest));
+            }
+        }
+    }
+    for (kw, name, node) in &blocks {
+        if *kw == "function" {
+            m.functions.push(crate::lang::function(name, node, &labels, diags));
+        } else if *kw == "choice" {
+            m.choices.push(crate::lang::choice(name, node, &labels, diags));
+        }
+    }
+    let (mut functions, mut choices) = (std::mem::take(&mut m.functions), std::mem::take(&mut m.choices));
+    crate::types::check(&m, &mut functions, &mut choices, diags);
+    m.functions = functions;
+    m.choices = choices;
     for (kw, name, node) in &blocks {
         match *kw {
             "screen" if !node.children.iter().any(|n| n.text.starts_with("layout dashboard")) => {

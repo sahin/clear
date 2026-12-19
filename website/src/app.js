@@ -3,11 +3,11 @@
 // CLEAR_DATA (keywords and example files) is injected by build.mjs.
 
 const KEYWORDS = ['product', 'data', 'screen', 'flow', 'rule', 'example', 'agent', 'skill', 'api', 'event', 'config', 'deploy'];
-const DRAFT_KEYWORDS = ['chat', 'component'];
+const DRAFT_KEYWORDS = ['chat', 'component', 'function', 'choice'];
 const ELEMENTS = ['text', 'heading', 'badge', 'button', 'row', 'stack'];
 const INNER = ['field', 'row', 'type', 'step', 'show', 'filter', 'when', 'otherwise', 'explain', 'confirm', 'do', 'ask',
     'generate', 'undo', 'suggest', 'input', 'looks', 'contains', 'section', 'layout', 'title', 'trigger', 'on',
-    'if', 'else', 'require', 'given', 'then', 'render', 'fallback', 'budget', 'greeting', 'apply'];
+    'if', 'else', 'takes', 'gives', 'give', 'let', 'change', 'say', 'match', 'for', 'while', 'fail', 'try', 'attempt', 'send', 'close', 'add', 'require', 'given', 'then', 'render', 'fallback', 'budget', 'greeting', 'apply'];
 
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const $ = (sel, root = document) => root.querySelector(sel);

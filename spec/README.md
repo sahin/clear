@@ -12,6 +12,7 @@ This directory contains the formal specification of the Clear programming langua
 | [syntax.md](syntax.md) | Grammar rules and file structure |
 | [types.md](types.md) | Type system and data primitives |
 | [execution.md](execution.md) | Runtime model and evaluation order |
+| [core.md](core.md) | Draft for v0.3: functions, choices, failure, tasks, channels, `anything` |
 | [interface.md](interface.md) | Draft for v0.2: chat workflows, components, dashboards, generated views, rendering |
 
 ## Design Principles
