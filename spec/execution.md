@@ -32,6 +32,7 @@ A file that begins with `#!/usr/bin/env clear` and is executable runs itself.
 
 | Clear | Rust |
 |-------|------|
+| `function`, `choice`, and everything in [core.md](core.md) | Functions, enums, `Result`, `Option`, threads |
 | `data Customer` with `field status` / `type enum` | `struct Customer`, `enum CustomerStatus` |
 | `required`, `min`, `max`, `options` | Checks in `Customer::from_json`, applied to every row that enters |
 | `row name "Acme", seats 12` | A typed literal in `Store::seed()` |

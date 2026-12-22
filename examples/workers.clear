@@ -1,0 +1,89 @@
+#!/usr/bin/env clear
+// Tasks and channels, records, maps, and data whose shape is not known ahead of time.
+
+product Workers
+    name "Workers"
+    version "0.3"
+    description "Background tasks that share nothing and talk over channels"
+
+data Order
+    field id
+        type integer
+        required true
+    field customer
+        type string
+        required true
+    field amount
+        type float
+        min 0
+    field status
+        type enum
+        options ["new", "paid", "refunded"]
+        default "new"
+
+function price_with_tax
+    takes amount (float), rate (float)
+    gives float
+    give amount + amount * rate
+
+// Each worker takes orders from one channel and sends totals to another.
+function worker
+    takes orders (channel of Order), totals (channel of float)
+    for each order received from orders
+        send (price_with_tax with amount order.amount, rate 0.2) to totals
+
+function slow_sum
+    takes numbers (list of integer)
+    gives integer
+    let changeable total be 0
+    for each number in numbers
+        change total to total + number
+    give total
+
+function word_counts
+    takes sentence (string), words (list of string)
+    gives map of string to integer
+    let changeable counts be empty map of string to integer
+    for each word in words
+        if sentence contains word
+            change counts at word to (counts at word otherwise 0) + 1
+    give counts
+
+function main
+    // Three workers share one queue of orders. Nothing else is shared.
+    let orders be channel of Order
+    let totals be channel of float
+    let changeable workers be empty list of task of nothing
+    for each n from 1 to 3
+        add (start worker with orders orders, totals totals) to workers
+
+    for each id from 1 to 6
+        send (Order with id id, customer "Customer {id}", amount (id as float) * 10) to orders
+    close orders
+    for each w in workers
+        wait for w
+    close totals
+
+    let changeable sum be 0.0
+    for each total received from totals
+        change sum to sum + total
+    say "Six orders, with tax: {sum}"
+
+    // A task gives its result when waited for.
+    let first be start slow_sum with numbers [1, 2, 3, 4]
+    let second be start slow_sum with numbers [10, 20, 30]
+    let first_sum be wait for first
+    let second_sum be wait for second
+    say "Sums: {first_sum} and {second_sum}"
+
+    say word_counts with sentence "the cat sat on the mat", words ["cat", "dog", "mat"]
+
+    // "anything" holds data whose shape is only known when the program runs.
+    let reply be "{\"city\": \"Izmir\", \"temps\": [18, 21]}" as anything
+    let city be (reply.city as string) otherwise "unknown"
+    let first_temp be (reply.temps at 0 as integer) otherwise 0
+    let missing be (reply.country as string) otherwise "not given"
+    say "{city}: {first_temp} degrees, country {missing}"
+
+    let loose be (Order with id 7, customer "Ada", amount 12.5) as anything
+    say "As anything: {loose}"

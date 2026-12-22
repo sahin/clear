@@ -79,3 +79,84 @@ fn a_bad_row_is_caught() {
     assert!(!ok);
     assert!(out.contains("outside the allowed range"), "{out}");
 }
+
+// ---------- The core language ----------
+
+fn core_problem(name: &str, body: &str) -> String {
+    let (ok, out) = check_source(name, &format!("product T\n    name \"T\"\n\nchoice Shape\n    circle with radius (float)\n    point\n\nfunction risky\n    gives integer\n    can fail\n    fail with \"no\"\n\n{body}"));
+    assert!(!ok, "expected a problem, but the file passed:\n{out}");
+    out
+}
+
+#[test]
+fn a_failure_must_be_handled() {
+    let out = core_problem("unhandled", "function main\n    let x be risky\n");
+    assert!(out.contains("\"risky\" can fail"), "{out}");
+}
+
+#[test]
+fn try_needs_somewhere_to_pass_the_failure() {
+    let out = core_problem("try", "function main\n    let x be try risky\n");
+    assert!(out.contains("needs somewhere to pass it"), "{out}");
+}
+
+#[test]
+fn a_match_must_handle_every_option() {
+    let out = core_problem("match", "function f\n    takes s (Shape)\n    gives float\n    match s\n        when circle\n            give radius\n");
+    assert!(out.contains("does not handle: point"), "{out}");
+}
+
+#[test]
+fn a_value_is_fixed_unless_declared_changeable() {
+    let out = core_problem("fixed", "function main\n    let x be 1\n    change x to 2\n");
+    assert!(out.contains("cannot be changed") && out.contains("let changeable x"), "{out}");
+}
+
+#[test]
+fn types_must_agree() {
+    let out = core_problem("types", "function main\n    let x be 1 + \"a\"\n");
+    assert!(out.contains("cannot join integer and string"), "{out}");
+    let out = core_problem("mixed", "function f\n    takes a (integer), b (float)\n    gives float\n    give a * b\n");
+    assert!(out.contains("mixes an integer and a float"), "{out}");
+}
+
+#[test]
+fn something_that_may_be_nothing_cannot_be_used_directly() {
+    let out = core_problem("maybe", "function main\n    let xs be [1, 2]\n    let y be (xs at 0) + 1\n");
+    assert!(out.contains("cannot join maybe integer and integer"), "{out}");
+}
+
+#[test]
+fn a_function_that_gives_must_always_give() {
+    let out = core_problem("give", "function f\n    takes n (integer)\n    gives integer\n    if n > 0\n        give n\n");
+    assert!(out.contains("ends without \"give\""), "{out}");
+}
+
+#[test]
+fn an_unknown_name_gets_a_suggestion() {
+    let out = core_problem("name", "function main\n    let total be 1\n    say totl\n");
+    assert!(out.contains("\"totl\" is not defined. Did you mean \"total\"?"), "{out}");
+}
+
+#[test]
+fn arguments_are_named_and_checked() {
+    let out = core_problem("args", "function double\n    takes n (integer)\n    gives integer\n    give n * 2\n\nfunction main\n    say double with m 2\n");
+    assert!(out.contains("does not take \"m\"") && out.contains("needs \"n\""), "{out}");
+}
+
+/// Builds two example programs with cargo and compares what they print. Slow, so it is one test.
+#[test]
+fn programs_run_and_print_what_they_should() {
+    let dir = std::env::temp_dir().join(format!("clear-run-{}", std::process::id()));
+    let run = |file: &str| {
+        let out = dir.join(file);
+        clear(&["run", &example(file), "--out", &out.to_string_lossy()])
+    };
+    let (ok, out) = run("shapes.clear");
+    assert!(ok, "{out}");
+    assert_eq!(out, "a small circle with radius 2\na large rectangle with width 30, height 4\npoint, which has no area\nTotal area: 132.56636\nFrom bad input: point\nCould not build the square. A side cannot be negative: -3\nThere is no shape at position 10\n");
+    let (ok, out) = run("workers.clear");
+    assert!(ok, "{out}");
+    assert!(out.starts_with("Six orders, with tax: 252\nSums: 10 and 60\n{cat: 1, mat: 1}\nIzmir: 18 degrees, country not given\n"), "{out}");
+    let _ = std::fs::remove_dir_all(&dir);
+}

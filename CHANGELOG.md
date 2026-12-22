@@ -8,6 +8,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- Core language, draft for v0.3 (`spec/core.md`): `function` and `choice` keywords, typed values, `maybe`, failure handling with `try`, `otherwise` and `attempt`, exhaustive `match`, tasks and channels, and the `anything` type. Compiled to Rust
+- Functions with plain inputs are exposed as MCP tools
+- Examples `shapes.clear` and `workers.clear`
+
 - Compiler in `compiler/`, written in Rust: `clear check`, `emit`, `build`, `run`, `mcp`. Compiles `data`, `component`, dashboard `screen`, and `chat` to Rust and a native binary
 - Compiled apps serve a web interface and an MCP server, and come with `.mcp.json` and agent definitions
 - `row` lines in `data` blocks

@@ -1,0 +1,78 @@
+#!/usr/bin/env clear
+// The core language: functions, choices, errors that must be handled, and values that may be nothing.
+
+product Shapes
+    name "Shapes"
+    version "0.3"
+    description "Areas of shapes, written in the Clear core language"
+
+choice Shape
+    circle with radius (float)
+    rectangle with width (float), height (float)
+    point
+
+function area
+    takes shape (Shape)
+    gives float
+    match shape
+        when circle
+            give 3.14159 * radius * radius
+        when rectangle
+            give width * height
+        when point
+            give 0.0
+
+function describe
+    takes shape (Shape)
+    gives string
+    let size be area with shape shape
+    if size > 100
+        give "a large {shape}"
+    else if size > 0
+        give "a small {shape}"
+    else
+        give "{shape}, which has no area"
+
+function parse_side
+    takes written (string)
+    gives float
+    can fail
+    match written as float
+        when value
+            if value < 0
+                fail with "A side cannot be negative: {written}"
+            give value
+        when nothing
+            fail with "Not a number: {written}"
+
+function square_from
+    takes written (string)
+    gives Shape
+    can fail
+    let side be try parse_side with written written
+    give rectangle with width side, height side
+
+function main
+    let shapes be [circle with radius 2, rectangle with width 30, height 4, point]
+    let changeable total be 0.0
+    for each shape in shapes
+        say describe with shape shape
+        change total to total + (area with shape shape)
+    say "Total area: {total}"
+
+    // A failure must be handled: pass it on with try, or give a fallback with otherwise.
+    let fallback be (square_from with written "oops") otherwise point
+    say "From bad input: {fallback}"
+
+    attempt
+        let square be try square_from with written "-3"
+        say "This line is not reached: {square}"
+    on failure
+        say "Could not build the square. {problem}"
+
+    // Looking past the end of a list gives nothing instead of crashing.
+    match shapes at 10
+        when value
+            say "Found {value}"
+        when nothing
+            say "There is no shape at position 10"

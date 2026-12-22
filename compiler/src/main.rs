@@ -5,14 +5,18 @@
 //!   clear build <file.clear>          write a Rust crate and compile it to a native binary
 //!   clear run   <file.clear>          build, then start the app
 
+mod emit;
 mod gen;
+mod lang;
 mod model;
 mod parse;
+mod types;
 
 use std::path::{Path, PathBuf};
 use std::process::{exit, Command};
 
 const RUNTIME: &str = include_str!("../runtime/runtime.rs");
+const CORE: &str = include_str!("../runtime/core.rs");
 const CSS: &str = include_str!("../assets/app.css");
 
 struct Compiled {
@@ -48,7 +52,7 @@ fn compile(path: &Path) -> Result<Compiled, i32> {
 fn report(m: &model::Model) {
     let count = |n: usize, what: &str| format!("{n} {what}{}", if n == 1 { "" } else { "s" });
     println!("{} v{}", m.name, m.version);
-    println!("  Compiled to Rust: {}, {}, {}, {}", count(m.data.len(), "data block"), count(m.components.len(), "component"), count(m.screens.len(), "screen"), count(m.chats.len(), "chat"));
+    println!("  Compiled to Rust: {}, {}, {}, {}, {}, {}", count(m.functions.len(), "function"), count(m.choices.len(), "choice"), count(m.data.len(), "data block"), count(m.components.len(), "component"), count(m.screens.len(), "screen"), count(m.chats.len(), "chat"));
     println!("  MCP tools: {}", gen::tool_names(m).len());
     let handed: Vec<String> = m.prose.iter().filter(|p| matches!(p.keyword.as_str(), "flow" | "rule" | "skill")).map(|p| format!("{} {}", p.keyword, p.name)).collect();
     if !handed.is_empty() {
@@ -83,6 +87,7 @@ fn build(path: &Path, out: Option<PathBuf>, quiet: bool) -> Result<PathBuf, i32>
     write(&dir.join("Cargo.toml"), &gen::cargo_toml(&c.model));
     write(&dir.join("src/main.rs"), &c.rust);
     write(&dir.join("src/runtime.rs"), RUNTIME);
+    write(&dir.join("src/core.rs"), CORE);
     write(&dir.join("assets/app.css"), CSS);
 
     if !quiet {
@@ -146,23 +151,30 @@ fn main() {
         }),
         "emit" => compile(&file).map(|c| print!("{}", c.rust)),
         "build" => build(&file, flag("--out").map(PathBuf::from), false).map(|_| ()),
-        "run" | "mcp" => build(&file, flag("--out").map(PathBuf::from), cmd == "mcp").and_then(|bin| {
-            let mut app = Command::new(&bin);
-            if cmd == "mcp" {
-                app.arg("mcp");
-            } else {
-                app.arg("serve");
-                if let Some(p) = flag("--port") {
-                    app.args(["--port", &p]);
+        "run" | "mcp" => {
+            // A file that is only a program prints its own output, so the build stays quiet.
+            let program = compile(&file).map(|c| c.model.screens.is_empty() && c.model.chats.is_empty() && c.model.functions.iter().any(|f| f.name == "main"));
+            program.and_then(|program| {
+                let bin = build(&file, flag("--out").map(PathBuf::from), cmd == "mcp" || program)?;
+                let mut app = Command::new(&bin);
+                if cmd == "mcp" {
+                    app.arg("mcp");
+                } else if program {
+                    app.arg("run");
+                } else {
+                    app.arg("serve");
+                    if let Some(p) = flag("--port") {
+                        app.args(["--port", &p]);
+                    }
                 }
-            }
-            // The app keeps its data next to the .clear file.
-            app.current_dir(file.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new(".")));
-            app.status().map(|s| exit(s.code().unwrap_or(0))).map_err(|e| {
-                eprintln!("Cannot start {}: {e}", bin.display());
-                3
+                // The app keeps its data next to the .clear file.
+                app.current_dir(file.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new(".")));
+                app.status().map(|s| exit(s.code().unwrap_or(0))).map_err(|e| {
+                    eprintln!("Cannot start {}: {e}", bin.display());
+                    3
+                })
             })
-        }),
+        }
         _ => usage(),
     };
     if let Err(code) = code {

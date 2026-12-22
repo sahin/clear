@@ -28,6 +28,7 @@
             <a class="hover:text-gray-900" href="#why">Why</a>
             <a class="hover:text-gray-900" href="#keywords">Keywords</a>
             <a class="hover:text-gray-900" href="#compiler">Compiler</a>
+            <a class="hover:text-gray-900" href="#core">Core</a>
             <a class="hover:text-gray-900" href="#interface">Interface</a>
             <a class="hover:text-gray-900" href="#playground">Playground</a>
             <a class="hover:text-gray-900" href="#examples">Examples</a>
@@ -149,6 +150,46 @@ Customer Desk is running at http://127.0.0.1:4100</pre>
         <pre id="kw-code" class="code min-w-0 rounded-xl border border-gray-200 bg-[#fafafa] p-5"></pre>
     </div>
 </div></section>
+
+<section id="core" class="mx-auto max-w-6xl px-5 py-16">
+    <p class="font-mono text-xs font-medium uppercase tracking-wide text-blue-600">Draft for v0.3, compiled today</p>
+    <h2 class="mt-2 text-3xl font-bold tracking-tight">A general-purpose core, in English</h2>
+    <p class="mt-3 max-w-2xl text-gray-700">For when a product needs logic of its own. Safety from Rust, simplicity and concurrency from Go, and a type for dynamic data. Full text in <a class="text-blue-600 underline" href="https://github.com/sahin/clear/blob/main/spec/core.md">spec/core.md</a>.</p>
+    <div class="mt-8 grid gap-6 lg:grid-cols-2">
+        <pre class="code min-w-0 rounded-xl border border-gray-200 bg-white p-5" data-highlight>choice Shape
+    circle with radius (float)
+    rectangle with width (float), height (float)
+    point
+
+function area
+    takes shape (Shape)
+    gives float
+    match shape
+        when circle
+            give 3.14159 * radius * radius
+        when rectangle
+            give width * height
+        when point
+            give 0.0
+
+function parse_side
+    takes written (string)
+    gives float
+    can fail
+    match written as float
+        when value
+            give value
+        when nothing
+            fail with "Not a number: {written}"</pre>
+        <div class="grid content-start gap-4 sm:grid-cols-2">
+            <div class="rounded-xl border border-gray-200 bg-white p-5"><h3 class="font-semibold">No null</h3><p class="mt-2 text-sm leading-6 text-gray-600">A value that may be missing is a <code class="font-mono">maybe</code>. It cannot be used until the missing case is handled.</p></div>
+            <div class="rounded-xl border border-gray-200 bg-white p-5"><h3 class="font-semibold">Errors you cannot ignore</h3><p class="mt-2 text-sm leading-6 text-gray-600">A function that <code class="font-mono">can fail</code> is called with <code class="font-mono">try</code> or <code class="font-mono">otherwise</code>. Leaving it unhandled does not compile.</p></div>
+            <div class="rounded-xl border border-gray-200 bg-white p-5"><h3 class="font-semibold">Tasks that share nothing</h3><p class="mt-2 text-sm leading-6 text-gray-600"><code class="font-mono">start</code> runs a function in the background. Tasks pass values over channels, and values are never shared, so there are no lifetimes to write.</p></div>
+            <div class="rounded-xl border border-gray-200 bg-white p-5"><h3 class="font-semibold">Dynamic when you need it</h3><p class="mt-2 text-sm leading-6 text-gray-600"><code class="font-mono">anything</code> holds data whose shape is only known at run time, and turns into a <code class="font-mono">maybe</code> when you ask for a real type.</p></div>
+        </div>
+    </div>
+    <p class="mt-6 max-w-3xl text-sm leading-6 text-gray-600">It is a first version. There are no modules, no standard library, and no closures yet, and functions cannot reach a product's stored data. The playground below does not run the core; use the compiler.</p>
+</section>
 
 <section id="interface" class="border-y border-gray-200 bg-white">
     <div class="mx-auto max-w-6xl px-5 py-16">
@@ -299,7 +340,7 @@ Customer Desk is running at http://127.0.0.1:4100</pre>
             <thead class="border-b border-gray-200 text-xs uppercase tracking-wide text-gray-500"><tr><th class="px-4 py-3 font-medium">Part</th><th class="px-4 py-3 font-medium">What it covers</th><th class="px-4 py-3 font-medium">Status</th></tr></thead>
             <tbody class="divide-y divide-gray-100">
                 <tr><td class="px-4 py-3">Language spec</td><td class="px-4 py-3">Keywords, syntax, types, interface layer</td><td class="px-4 py-3"><span class="rounded-full bg-amber-50 px-2 py-0.5 text-xs font-medium text-amber-700">Draft</span></td></tr>
-                <tr><td class="px-4 py-3">Compiler to Rust</td><td class="px-4 py-3"><code class="font-mono">data</code>, <code class="font-mono">component</code>, dashboard <code class="font-mono">screen</code>, <code class="font-mono">chat</code>, with <code class="font-mono">check</code>, <code class="font-mono">emit</code>, <code class="font-mono">build</code>, <code class="font-mono">run</code></td><td class="px-4 py-3"><span class="rounded-full bg-emerald-50 px-2 py-0.5 text-xs font-medium text-emerald-700">Works</span></td></tr>
+                <tr><td class="px-4 py-3">Compiler to Rust</td><td class="px-4 py-3"><code class="font-mono">function</code>, <code class="font-mono">choice</code>, <code class="font-mono">data</code>, <code class="font-mono">component</code>, dashboard <code class="font-mono">screen</code>, <code class="font-mono">chat</code>, with <code class="font-mono">check</code>, <code class="font-mono">emit</code>, <code class="font-mono">build</code>, <code class="font-mono">run</code></td><td class="px-4 py-3"><span class="rounded-full bg-emerald-50 px-2 py-0.5 text-xs font-medium text-emerald-700">Works</span></td></tr>
                 <tr><td class="px-4 py-3">Compiled app</td><td class="px-4 py-3">Web interface, MCP server over stdio, saved data, agent definitions</td><td class="px-4 py-3"><span class="rounded-full bg-emerald-50 px-2 py-0.5 text-xs font-medium text-emerald-700">Works</span></td></tr>
                 <tr><td class="px-4 py-3">Agent tier</td><td class="px-4 py-3"><code class="font-mono">flow</code>, <code class="font-mono">rule</code>, <code class="font-mono">skill</code> passed to the agent as instructions, not compiled</td><td class="px-4 py-3"><span class="rounded-full bg-blue-50 px-2 py-0.5 text-xs font-medium text-blue-700">Partial</span></td></tr>
                 <tr><td class="px-4 py-3">Not built</td><td class="px-4 py-3"><code class="font-mono">api</code>, <code class="font-mono">event</code>, <code class="font-mono">config</code>, <code class="font-mono">example</code> as tests, other screen layouts, <code class="font-mono">generate view</code> with a model, <code class="font-mono">metal</code> and <code class="font-mono">webgpu</code>, <code class="font-mono">budget</code> checks, editor support</td><td class="px-4 py-3"><span class="rounded-full bg-gray-100 px-2 py-0.5 text-xs font-medium text-gray-600">Planned</span></td></tr>
