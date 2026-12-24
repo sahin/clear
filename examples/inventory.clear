@@ -1,0 +1,141 @@
+#!/usr/bin/env clear
+// The core language and the product, working together.
+// Functions read and change stored data. The dashboard shows what a function works out.
+// The chat runs a function, and still has to explain and ask first.
+
+product Inventory
+    name "Stock Room"
+    version "0.3"
+    description "Stock levels, with functions that the dashboard, the chat and agents all use"
+
+data Item
+    field name
+        type string
+        required true
+    field stock
+        type integer
+        min 0
+    field price
+        type float
+        min 0
+
+    row name "Keyboard", stock 4, price 79.0
+    row name "Monitor", stock 12, price 249.0
+    row name "Cable", stock 2, price 9.5
+    row name "Dock", stock 0, price 129.0
+
+component StatCard
+    input label (string)
+    input value (string)
+    looks
+        white background, thin border, rounded corners
+        comfortable padding, stacked, small gap
+    contains
+        text label
+            small, muted, medium weight
+        text value
+            extra large, bold
+
+function stock_value
+    gives float
+    let changeable total be 0.0
+    for each item in all Item
+        change total to total + (item.stock as float) * item.price
+    give total
+
+function running_low
+    takes below (integer)
+    gives string
+    let changeable names be empty list of string
+    for each item in all Item
+        if item.stock < below
+            add item.name to names
+    if length of names is 0
+        give "Nothing is running low"
+    give join with items (sort_strings with items names), separator ", "
+
+// Adds stock to one item. A stored loop changes rows in place; each changed row is checked
+// against the data block, and nothing is written unless the whole loop finishes.
+function restock
+    takes name (string), amount (integer)
+    gives string
+    can fail
+    if amount <= 0
+        fail with "The amount to add must be more than zero."
+    let changeable found be false
+    for each stored item in Item
+        if (lowercase with text item.name) is (lowercase with text name)
+            change item.stock to item.stock + amount
+            change found to true
+    if not found
+        fail with "There is no item called {name}."
+    give "{name} now has {amount} more in stock"
+
+// Removes every item that has run out.
+function clear_out
+    gives integer
+    can fail
+    let changeable removed be 0
+    for each stored item in Item
+        if item.stock is 0
+            forget item
+            change removed to removed + 1
+    give removed
+
+screen Stock
+    title "Stock"
+    layout dashboard 2 columns
+
+    section headline
+        show stock_value as StatCard
+            label "Value of stock"
+            format currency
+        show running_low with below 5 as StatCard
+            label "Running low"
+
+    section items
+        show Item as table
+            columns name, stock, price
+            sort by stock ascending
+            span 2 columns
+
+chat Stockroom
+    greeting "Ask what is running low, or tell me to restock."
+
+    when user wants to know what is running low
+        example "What is running low?"
+        explain "I'll list items with fewer than 5 in stock."
+        show running_low with below 5 as StatCard
+            label "Running low"
+
+    // The chat asks for what it needs. An agent using this as a tool passes the values directly.
+    when user wants to restock an item
+        example "Restock an item"
+        ask item (string) "Which item?"
+        ask amount (integer) "How many should I add?"
+        explain "I'll add {amount} to the stock of {item}."
+        confirm "Add {amount} {item} to stock?"
+        do run restock with name item, amount amount
+        show Item as table
+            columns name, stock
+            sort by name ascending
+        undo within 10 minutes
+
+    when user wants to remove items that are out of stock
+        example "Remove items that are out of stock"
+        explain "I'll remove every item with no stock left."
+        confirm "Remove them?"
+        do run clear_out
+        undo within 10 minutes
+
+function main
+    can fail
+    let total be stock_value
+    say "Stock is worth {total}"
+    say "Low: " + (running_low with below 5)
+    say try restock with name "dock", amount 6
+    say "Low: " + (running_low with below 5)
+    attempt
+        say try restock with name "Printer", amount 1
+    on failure
+        say "Could not restock. {problem}"

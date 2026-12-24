@@ -30,6 +30,7 @@ function parse(src) {
     const stack = [root];
     src.split('\n').forEach((raw, i) => {
         if (i === 0 && raw.startsWith('#!')) return; // lets a .clear file be run directly
+        if (/^use\s+"/.test(raw)) return; // other files are brought in by the compiler, not here
         const line = stripComment(raw).replace(/\s+$/, '');
         if (!line.trim()) return;
         const lead = line.match(/^[ \t]*/)[0];

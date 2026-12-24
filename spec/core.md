@@ -127,7 +127,7 @@ add 3 to b
 // a is still [1, 2]
 ```
 
-This is why Clear needs no ownership rules or lifetimes, and why two tasks cannot corrupt each other's data. The compiler currently makes this true by copying when a value is read. That is simple and correct, and it is slower than it has to be: removing copies that are not needed is planned.
+This is why Clear needs no ownership rules or lifetimes, and why two tasks cannot corrupt each other's data. The compiler copies a value when it is given a new name, passed, or sent, and reads it in place otherwise. Copies it could prove unnecessary, such as the last use of a value, are still made.
 
 ## Operators
 
@@ -342,9 +342,156 @@ change draft.status to "paid"
 
 Fields that are not required, or that have a default, may be left out. An enum field takes one of its options, written out, and the compiler checks the spelling.
 
+## Stored data
+
+A function can read and change the rows a product stores.
+
+```clear
+function stock_value
+    gives float
+    let changeable total be 0.0
+    for each item in all Item
+        change total to total + (item.stock as float) * item.price
+    give total
+```
+
+| Written | Meaning |
+|---------|---------|
+| `all Item` | A copy of every stored `Item`, as a list |
+| `keep record` | Adds one record |
+| `replace all Item with list` | Replaces every stored `Item` with the list |
+
+`keep` and `replace all` check each record against its data block: `required`, `min`, `max`, and enum options. A record that does not fit makes them fail, so they are written in a function that `can fail`, or inside an `attempt`.
+
+### Changing and removing rows
+
+A stored loop goes through the rows themselves. Inside it the row can be changed, and `forget` removes it.
+
+```clear
+function restock
+    takes name (string), amount (integer)
+    can fail
+    for each stored item in Item
+        if item.name is name
+            change item.stock to item.stock + amount
+
+function clear_out
+    gives integer
+    can fail
+    let changeable removed be 0
+    for each stored item in Item
+        if item.stock is 0
+            forget item
+            change removed to removed + 1
+    give removed
+```
+
+Each changed row is checked against its data block, so a stored loop is written in a function that `can fail`, or inside an `attempt`. The loop is all or nothing: if a row does not fit, or the function fails or gives a value part-way through, no row is changed. A stored loop cannot be inside another stored loop.
+
+A program whose `main` changes stored data saves it when `main` ends without failing. A function started as a background task cannot use stored data yet.
+
+## Functions in chats and screens
+
+A dashboard can show what a function works out. The function must not fail and must not change stored data, and it gives a string, an integer or a float.
+
+```clear
+screen Stock
+    layout dashboard 2 columns
+    show stock_value as StatCard
+        label "Value of stock"
+        format currency
+    show running_low with below 5 as StatCard
+        label "Running low"
+```
+
+A flow can run functions. A line that starts with `run` is compiled; any other line is left for an agent.
+
+```clear
+flow NightlyClose
+    trigger schedule every day at 23:00
+    step totals
+        run total_sales
+    step tidy
+        run archive_small_sales
+        email the summary to the owner
+```
+
+A flow with at least one `run` line becomes an MCP tool, `flow_<name>`, and a command on the app: `shop flow NightlyClose`. The result lists each line as done, failed, or left for an agent. A failed line ends the flow. Nothing runs a flow on its trigger yet: something outside has to call it.
+
+A chat can run a function as a step.
+
+```clear
+when user wants to restock cables
+    example "Order 20 more cables"
+    explain "I'll add 20 to the stock of Cable."
+    confirm "Add 20 Cable to stock?"
+    do run restock with name "Cable", amount 20
+```
+
+A chat can ask the user for what a function needs. The answers fill `{placeholders}` in the text and can be passed as arguments.
+
+```clear
+when user wants to restock an item
+    example "Restock an item"
+    ask item (string) "Which item?"
+    ask amount (integer) "How many should I add?"
+    explain "I'll add {amount} to the stock of {item}."
+    confirm "Add {amount} {item} to stock?"
+    do run restock with name item, amount amount
+```
+
+In the app, the chat asks each question in turn and asks again if the answer is not of the right type. As an MCP tool, the questions become the tool's arguments, so an agent fills them from what the user said. `ask` comes before `explain`, so the explanation can say exactly what will happen.
+
+The explain-then-act contract reaches into the function. If it changes stored data, directly or through a function it calls, the step needs a `confirm` before it, and a file without one does not compile. If the function fails, the chat reports the reason and stops the intent.
+
+## Built-in functions
+
+These are called like any other function.
+
+| Function | Takes | Gives |
+|----------|-------|-------|
+| `uppercase`, `lowercase`, `trim` | `text` | `string` |
+| `split` | `text`, `by` | `list of string` |
+| `join` | `items`, `separator` | `string` |
+| `replace_text` | `text`, `find`, `put` | `string` |
+| `starts_with` | `text`, `prefix` | `boolean` |
+| `ends_with` | `text`, `suffix` | `boolean` |
+| `sort_strings`, `sort_integers` | `items` | The list, sorted |
+| `round`, `floor` | `number` | `integer` |
+| `square_root`, `absolute` | `number` | `float` |
+| `read_file` | `path` | `string`. Can fail |
+| `write_file` | `path`, `text` | Nothing. Can fail |
+| `arguments` | | `list of string`: what was typed after `--` |
+| `ask` | `prompt` | `maybe string`: one line typed by the user |
+| `now` | | `integer`: seconds since the start of 1970 |
+| `date_text` | `seconds` | `string`: that moment in UTC, such as `2026-12-24 18:30:05` |
+| `to_json` | `value` (`anything`) | `string` |
+| `sleep` | `seconds` | Nothing |
+
+```clear
+let words be split with text "a, b, c", by ", "
+let shout be uppercase with text (join with items words, separator " ")
+let saved be try read_file with path "notes.txt"
+```
+
+Their names cannot be used for your own functions.
+
+## More than one file
+
+`use` brings in the functions, choices and data of another file. The path is relative to the file that names it.
+
+```clear
+product Shop
+    name "Shop"
+
+use "lib/money.clear"
+```
+
+A used file does not need a `product`, and if it has one it is ignored: the product is the file being built. A file is brought in once, however many files use it. Mistakes are reported against the file they are in. Everything shares one set of names; there are no namespaces yet.
+
 ## Functions as tools
 
-A function that takes only strings, numbers and booleans is exposed as an MCP tool named `run_<function>` when the app runs with `mcp`. An agent can call it directly.
+A function that takes only strings, numbers and booleans is exposed as an MCP tool named `run_<function>` when the app runs with `mcp`. An agent can call it directly. A tool whose function changes stored data says so in its description, and saves after it runs. Unlike a chat step, the tool itself does not ask first: that is left to the agent and to the person approving its tool calls.
 
 ## How it compiles
 
@@ -365,9 +512,10 @@ Every mistake is reported against the `.clear` file, in English, before any Rust
 
 ## Not built yet
 
-- Functions cannot read or change the product's stored data, and `chat`, `flow` and `screen` blocks cannot call functions.
+- Nothing runs a flow on its trigger. A chat's `ask` collects one value at a time; the app's chat does not pull values out of a sentence, though an agent using the tool does.
+- No namespaces: used files share one set of names.
+- A background task cannot use stored data.
 - No closures, no generic functions, no methods, no interfaces.
-- No modules or imports. A program is one file.
-- No standard library beyond what is on this page: no files, network, time or text functions.
+- The built-in functions are a start, not a standard library: no network, no date arithmetic or time zones, and sorting only for strings and integers.
 - `task of T` cannot name a task that can fail. Wait for such a task where you start it.
-- Copies are not optimised, and tasks are threads.
+- Tasks are threads, and some unnecessary copies remain. On one small benchmark (recursion, list reads, map updates) a Clear program took 0.05 s where hand-written Rust took 0.03 s. That is one measurement, not a general claim.

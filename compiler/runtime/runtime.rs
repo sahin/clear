@@ -2,7 +2,7 @@
 // It serves the app's screens and chats over HTTP and its tools over MCP (stdio).
 // Everything specific to one product lives in the generated main.rs.
 
-use crate::{core, Store, CHATS, PRODUCT, SCREENS};
+use crate::{core, Store, CHATS, FLOWS, PRODUCT, SCREENS};
 use serde_json::{json, Value};
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
@@ -231,6 +231,10 @@ pub enum StepOut {
     Undo(String),
     Generate(&'static [&'static str]),
     Agent(String),
+    /// A function called by the chat failed. The intent stops here.
+    Failed(String),
+    /// The intent needs this value from the user before it can go on.
+    Ask { name: &'static str, kind: &'static str, prompt: &'static str },
 }
 
 pub struct IntentDef {
@@ -239,8 +243,38 @@ pub struct IntentDef {
     pub examples: &'static [&'static str],
     pub explain: &'static str,
     pub confirm: Option<&'static str>,
+    /// What the intent needs from the user before it can run.
+    pub asks: &'static [AskDef],
     pub changes: bool,
-    pub run: fn(&mut Store, bool) -> Vec<StepOut>,
+    pub run: fn(&mut Store, bool, &Value) -> Vec<StepOut>,
+}
+
+pub struct AskDef {
+    pub name: &'static str,
+    pub kind: &'static str,
+    pub prompt: &'static str,
+}
+
+// An answer may arrive as a real value (from an agent) or as typed text (from the web page).
+
+pub fn answer_string(answers: &Value, name: &str) -> Option<String> {
+    answers[name].as_str().map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
+}
+
+pub fn answer_integer(answers: &Value, name: &str) -> Option<i64> {
+    answers[name].as_i64().or_else(|| answers[name].as_str()?.trim().parse().ok())
+}
+
+pub fn answer_float(answers: &Value, name: &str) -> Option<f64> {
+    answers[name].as_f64().or_else(|| answers[name].as_str()?.trim().parse().ok())
+}
+
+pub fn answer_boolean(answers: &Value, name: &str) -> Option<bool> {
+    answers[name].as_bool().or_else(|| match answers[name].as_str()?.trim().to_lowercase().as_str() {
+        "yes" | "true" | "y" => Some(true),
+        "no" | "false" | "n" => Some(false),
+        _ => None,
+    })
 }
 
 pub struct ChatDef {
@@ -248,6 +282,15 @@ pub struct ChatDef {
     pub greeting: &'static str,
     pub intents: &'static [IntentDef],
     pub otherwise: Option<IntentDef>,
+}
+
+/// A flow whose `run` lines are compiled. Lines the compiler could not turn into Rust are reported
+/// back as steps for an agent to carry out.
+pub struct FlowDef {
+    pub name: &'static str,
+    pub trigger: &'static str,
+    pub changes: bool,
+    pub run: fn(&mut Store) -> Vec<StepOut>,
 }
 
 pub struct ToolDef {
@@ -283,13 +326,27 @@ impl App {
     }
 
     /// Runs one chat intent. Data only changes when `confirmed` is true or the intent needs no confirmation.
-    pub fn run_intent(&mut self, intent: &IntentDef, confirmed: bool) -> Vec<StepOut> {
-        let will_change = intent.changes && (confirmed || intent.confirm.is_none());
-        let before = will_change.then(|| self.store.clone());
-        let steps = (intent.run)(&mut self.store, confirmed);
+    pub fn run_intent(&mut self, intent: &IntentDef, confirmed: bool, answers: &Value) -> Vec<StepOut> {
+        // Undo and saving follow what actually changed, not what the intent might have done.
+        let before = intent.changes.then(|| self.store.clone());
+        let steps = (intent.run)(&mut self.store, confirmed, answers);
         if let Some(b) = before {
-            self.undo = Some(b);
-            self.save();
+            if b != self.store {
+                self.undo = Some(b);
+                self.save();
+            }
+        }
+        steps
+    }
+
+    pub fn run_flow(&mut self, flow: &FlowDef) -> Vec<StepOut> {
+        let before = flow.changes.then(|| self.store.clone());
+        let steps = (flow.run)(&mut self.store);
+        if let Some(b) = before {
+            if b != self.store {
+                self.undo = Some(b);
+                self.save();
+            }
         }
         steps
     }
@@ -343,6 +400,8 @@ fn steps_json(steps: &[StepOut], html: bool) -> Value {
                 StepOut::Show(v) => json!({ "step": "show", "result": v.json() }),
                 StepOut::Undo(t) => json!({ "step": "undo", "text": format!("This can be undone for {t}.") }),
                 StepOut::Generate(allowed) => json!({ "step": "generate view", "text": "Compose a view for the user from the data tools, within these limits.", "limits": allowed }),
+                StepOut::Failed(t) => json!({ "step": "failed", "text": t }),
+                StepOut::Ask { name, kind, prompt } => json!({ "step": "ask", "name": name, "kind": kind, "text": prompt, "note": "Nothing has changed. Call again with this value." }),
                 StepOut::Agent(t) => json!({ "step": "agent", "text": format!("Not compiled. The agent carries out: {t}") }),
             })
             .collect(),
@@ -397,19 +456,43 @@ pub fn all_tools() -> Vec<ToolDef> {
             if !intent.explain.is_empty() {
                 desc += &format!(" What it does: {}", intent.explain);
             }
-            let schema = if intent.confirm.is_some() {
+            let mut props = serde_json::Map::new();
+            for ask in intent.asks {
+                let kind = match ask.kind {
+                    "float" => "number",
+                    other => other,
+                };
+                props.insert(ask.name.to_string(), json!({ "type": kind, "description": ask.prompt }));
+            }
+            if intent.confirm.is_some() {
                 desc += " Changes data. The first call explains and asks; ask the user, then call again with confirm true.";
-                json!({ "type": "object", "properties": { "confirm": { "type": "boolean", "description": "True only after the user has said yes." } } })
-            } else {
-                json!({ "type": "object", "properties": {} })
-            };
+                props.insert("confirm".to_string(), json!({ "type": "boolean", "description": "True only after the user has said yes." }));
+            }
+            let required: Vec<&str> = intent.asks.iter().map(|a| a.name).collect();
+            let schema = json!({ "type": "object", "properties": props, "required": required });
             tools.push(ToolDef {
                 name: format!("{}_{}", slug(chat.name), slug(intent.title)),
                 description: desc,
                 schema,
-                call: Box::new(move |app, args| Ok(steps_json(&app.run_intent(intent, args["confirm"].as_bool().unwrap_or(false)), false))),
+                call: Box::new(move |app, args| Ok(steps_json(&app.run_intent(intent, args["confirm"].as_bool().unwrap_or(false), args), false))),
             });
         }
+    }
+    for flow in FLOWS {
+        let mut description = format!("Runs the flow {}.", flow.name);
+        if !flow.trigger.is_empty() {
+            description += &format!(" It is meant to run on: {}. Nothing runs it on that trigger yet, so call it when it is due.", flow.trigger);
+        }
+        if flow.changes {
+            description += " It changes stored data, so ask the user before calling it.";
+        }
+        description += " Steps marked \"agent\" in the result were not compiled: carry those out yourself.";
+        tools.push(ToolDef {
+            name: format!("flow_{}", slug(flow.name)),
+            description,
+            schema: json!({ "type": "object", "properties": {} }),
+            call: Box::new(move |app, _| Ok(steps_json(&app.run_flow(flow), false))),
+        });
     }
     tools.push(ToolDef {
         name: "undo_last_change".into(),
@@ -579,17 +662,31 @@ function say(kind, html, tag) {
   log.append(b); log.scrollTop = log.scrollHeight; return b;
 }
 async function post(url, body) { return (await fetch(url, { method: 'POST', body: JSON.stringify(body) })).json(); }
-async function send(message, intent, confirmed) {
+async function send(message, intent, confirmed, answers) {
+  answers = answers || {};
   if (!intent) say('user', esc(message));
-  const r = await post(location.pathname + '/say', { message, intent, confirmed });
+  const r = await post(location.pathname + '/say', { message, intent, confirmed, answers });
   if (!r.intent) return say('bot', 'I cannot help with that. Try one of the suggestions.');
   for (const s of r.steps) {
     if (s.step === 'explain') { if (!confirmed) say('bot', esc(s.text), 'explain'); }
+    else if (s.step === 'ask') {
+      const b = say('bot', esc(s.text) + '<form class="mt-2 flex gap-2"><input name="a" autocomplete="off" aria-label="' + esc(s.name) + '" class="h-8 min-w-0 flex-1 rounded-lg border border-gray-300 bg-white px-2 text-sm"><button class="rounded-lg bg-blue-600 px-3 py-1 text-xs font-medium text-white cursor-pointer">OK</button></form>', 'ask');
+      const f = b.querySelector('form');
+      f.a.focus();
+      f.onsubmit = (e) => {
+        e.preventDefault();
+        const v = f.a.value.trim();
+        if (!v) return;
+        f.a.disabled = true; f.querySelector('button').disabled = true;
+        say('user', esc(v));
+        send(message, r.intent, false, Object.assign({}, answers, { [s.name]: v }));
+      };
+    }
     else if (s.step === 'confirm') {
       const b = say('bot', esc(s.text) + '<div class="mt-2 flex gap-2"><button class="rounded-lg bg-blue-600 px-3 py-1 text-xs font-medium text-white cursor-pointer">Yes</button><button class="rounded-lg border border-gray-300 px-3 py-1 text-xs font-medium cursor-pointer">No</button></div>', 'confirm');
       const [yes, no] = b.querySelectorAll('button');
       const done = () => { yes.disabled = no.disabled = true; };
-      yes.onclick = () => { done(); say('user', 'Yes'); send(message, r.intent, true); };
+      yes.onclick = () => { done(); say('user', 'Yes'); send(message, r.intent, true, answers); };
       no.onclick = () => { done(); say('user', 'No'); say('note', 'Nothing was changed.'); };
     }
     else if (s.step === 'do') say('note', 'do · ' + esc(s.text));
@@ -681,7 +778,7 @@ fn handle(mut stream: TcpStream, app: &Mutex<App>) {
                     Some(id) => chat.intents.iter().chain(chat.otherwise.iter()).find(|i| i.id == id),
                     None => match_intent(chat, msg["message"].as_str().unwrap_or("")),
                 }?;
-                let steps = app.run_intent(intent, msg["confirmed"].as_bool().unwrap_or(false));
+                let steps = app.run_intent(intent, msg["confirmed"].as_bool().unwrap_or(false), &msg["answers"]);
                 Some(json!({ "intent": intent.id, "steps": steps_json(&steps, true) }))
             });
             respond(&mut stream, "200 OK", "application/json", &reply.unwrap_or(json!({ "intent": null })).to_string());
@@ -714,6 +811,27 @@ pub fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
         Some("mcp") => mcp(),
+        Some("flow") => {
+            let wanted = args.get(1).map(String::as_str).unwrap_or("");
+            let Some(flow) = FLOWS.iter().find(|f| f.name == wanted) else {
+                eprintln!("No flow named \"{wanted}\". Flows that can run: {}", FLOWS.iter().map(|f| f.name).collect::<Vec<_>>().join(", "));
+                std::process::exit(2);
+            };
+            let mut app = App::open();
+            let mut failed = false;
+            for step in app.run_flow(flow) {
+                match step {
+                    StepOut::Did(t) => println!("done    {t}"),
+                    StepOut::Agent(t) => println!("agent   {t}"),
+                    StepOut::Failed(t) => {
+                        println!("failed  {t}");
+                        failed = true;
+                    }
+                    _ => {}
+                }
+            }
+            std::process::exit(i32::from(failed));
+        }
         Some("run") => match crate::clear_main() {
             Some(code) => std::process::exit(code),
             None => {
@@ -728,7 +846,7 @@ pub fn main() {
             serve(port)
         }
         Some(other) => {
-            eprintln!("Unknown command \"{other}\". Use: run, serve [--port N] or mcp");
+            eprintln!("Unknown command \"{other}\". Use: run, serve [--port N], mcp or flow <Name>");
             std::process::exit(2);
         }
     }

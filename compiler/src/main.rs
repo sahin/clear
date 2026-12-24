@@ -30,14 +30,18 @@ fn compile(path: &Path) -> Result<Compiled, i32> {
         2
     })?;
     let mut diags = Vec::new();
-    let nodes = parse::parse(&src, &mut diags);
+    // Files brought in with `use "other.clear"`. Lines in file number k are numbered from k million,
+    // so one number says both which file and which line.
+    let mut files: Vec<(PathBuf, String)> = vec![(path.to_path_buf(), src)];
+    let nodes = load(0, &mut files, &mut diags);
     let model = model::build(&nodes, &mut diags);
     if !diags.is_empty() {
         diags.sort_by_key(|d| d.line);
-        let lines: Vec<&str> = src.lines().collect();
         for d in &diags {
-            eprintln!("{}:{}: {}", path.display(), d.line, d.msg);
-            if let Some(l) = lines.get(d.line.saturating_sub(1)) {
+            let (file, line) = (d.line / FILE_STEP, d.line % FILE_STEP);
+            let (name, text) = &files[file.min(files.len() - 1)];
+            eprintln!("{}:{}: {}", name.display(), line, d.msg);
+            if let Some(l) = text.lines().nth(line.saturating_sub(1)) {
                 eprintln!("    {}", l.trim_end());
             }
         }
@@ -49,12 +53,63 @@ fn compile(path: &Path) -> Result<Compiled, i32> {
     Ok(Compiled { model, rust })
 }
 
+const FILE_STEP: usize = 1_000_000;
+
+fn renumber(nodes: &mut [parse::Node], offset: usize) {
+    for n in nodes {
+        n.line += offset;
+        renumber(&mut n.children, offset);
+    }
+}
+
+/// Parses file number `index` and, in place of each `use "path"` line, the blocks of the file it names.
+/// A used file gives its blocks but not its product: the product is the file being built.
+fn load(index: usize, files: &mut Vec<(PathBuf, String)>, diags: &mut Vec<parse::Diag>) -> Vec<parse::Node> {
+    let offset = index * FILE_STEP;
+    let before = diags.len();
+    let mut nodes = parse::parse(&files[index].1.clone(), diags);
+    for d in &mut diags[before..] {
+        d.line += offset;
+    }
+    renumber(&mut nodes, offset);
+    let mut out = Vec::new();
+    for n in nodes {
+        let Some(rest) = n.text.strip_prefix("use ") else {
+            if !(index > 0 && n.text.starts_with("product ")) {
+                out.push(n);
+            }
+            continue;
+        };
+        let Some(name) = parse::unquote(rest) else {
+            parse::err(diags, n.line, "A use line reads: use \"other.clear\"");
+            continue;
+        };
+        let target = files[index].0.parent().unwrap_or(Path::new(".")).join(&name);
+        let same = |p: &Path| p.canonicalize().ok().is_some_and(|c| Some(c) == target.canonicalize().ok());
+        if files.iter().any(|(p, _)| same(p)) {
+            continue; // already brought in; a file is used once however many files name it
+        }
+        match std::fs::read_to_string(&target) {
+            Ok(text) => {
+                files.push((target, text));
+                let used = load(files.len() - 1, files, diags);
+                out.extend(used);
+            }
+            Err(e) => parse::err(diags, n.line, format!("Cannot read \"{name}\": {e}")),
+        }
+    }
+    out
+}
+
 fn report(m: &model::Model) {
     let count = |n: usize, what: &str| format!("{n} {what}{}", if n == 1 { "" } else { "s" });
     println!("{} v{}", m.name, m.version);
     println!("  Compiled to Rust: {}, {}, {}, {}, {}, {}", count(m.functions.len(), "function"), count(m.choices.len(), "choice"), count(m.data.len(), "data block"), count(m.components.len(), "component"), count(m.screens.len(), "screen"), count(m.chats.len(), "chat"));
     println!("  MCP tools: {}", gen::tool_names(m).len());
-    let handed: Vec<String> = m.prose.iter().filter(|p| matches!(p.keyword.as_str(), "flow" | "rule" | "skill")).map(|p| format!("{} {}", p.keyword, p.name)).collect();
+    if !m.flows.is_empty() {
+        println!("  Flows that run functions: {}. Their other lines are left to the agent.", m.flows.iter().map(|f| f.name.clone()).collect::<Vec<_>>().join(", "));
+    }
+    let handed: Vec<String> = m.prose.iter().filter(|p| matches!(p.keyword.as_str(), "flow" | "rule" | "skill") && !m.flows.iter().any(|f| p.keyword == "flow" && f.name == p.name)).map(|p| format!("{} {}", p.keyword, p.name)).collect();
     if !handed.is_empty() {
         println!("  Handed to the agent as instructions, not compiled: {}", handed.join(", "));
     }
@@ -141,6 +196,7 @@ fn main() {
         Some(a) => (a.as_str(), &args[1..]),
         None => usage(),
     };
+    let rest = &rest[..rest.iter().position(|a| a == "--").unwrap_or(rest.len())];
     let Some(file) = rest.iter().find(|a| !a.starts_with("--") && a.ends_with(".clear")).map(PathBuf::from) else { usage() };
     let flag = |name: &str| rest.iter().position(|a| a == name).and_then(|i| rest.get(i + 1)).cloned();
 
@@ -161,6 +217,10 @@ fn main() {
                     app.arg("mcp");
                 } else if program {
                     app.arg("run");
+                    // Anything after "--" goes to the program, which reads it with "arguments".
+                    if let Some(i) = args.iter().position(|a| a == "--") {
+                        app.args(&args[i + 1..]);
+                    }
                 } else {
                     app.arg("serve");
                     if let Some(p) = flag("--port") {
@@ -168,7 +228,10 @@ fn main() {
                     }
                 }
                 // The app keeps its data next to the .clear file.
-                app.current_dir(file.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new(".")));
+                // A program stays where it was started, so the paths it is given mean what the user meant.
+                if !program {
+                    app.current_dir(file.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new(".")));
+                }
                 app.status().map(|s| exit(s.code().unwrap_or(0))).map_err(|e| {
                     eprintln!("Cannot start {}: {e}", bin.display());
                     3

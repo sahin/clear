@@ -161,6 +161,8 @@ pub enum Kind {
     Start(Box<Expr>),
     Wait(Box<Expr>),
     Receive(Box<Expr>),
+    /// Every stored row of a data block.
+    All(String),
 }
 
 #[derive(Clone, Debug)]
@@ -186,6 +188,10 @@ pub enum StmtKind {
     ForIn { name: String, items: Expr, body: Vec<Stmt> },
     ForRange { name: String, from: Expr, to: Expr, body: Vec<Stmt> },
     ForReceived { name: String, channel: Expr, body: Vec<Stmt> },
+    /// Goes through the stored rows of a data block. The row can be changed, or forgotten.
+    ForStored { name: String, data: String, body: Vec<Stmt> },
+    /// Removes the row a stored loop is on.
+    Forget(String),
     Match { subject: Expr, arms: Vec<(String, Vec<Stmt>, usize)>, otherwise: Option<Vec<Stmt>> },
     Give(Option<Expr>),
     Stop,
@@ -194,6 +200,10 @@ pub enum StmtKind {
     Send { value: Expr, channel: Expr },
     Close(Expr),
     Attempt { body: Vec<Stmt>, handler: Vec<Stmt> },
+    /// Adds a record to the product's stored data.
+    Keep(Expr),
+    /// Replaces every stored row of a data block.
+    ReplaceAll { data: String, value: Expr },
     Expr(Expr),
 }
 
@@ -205,6 +215,9 @@ pub struct Function {
     pub can_fail: bool,
     pub body: Vec<Stmt>,
     pub line: usize,
+    /// Worked out by `effects`: whether the function, or anything it calls, reads or changes stored data.
+    pub uses_store: bool,
+    pub changes_store: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -551,6 +564,7 @@ impl<'a> Parser<'a> {
                     let inner = self.unary();
                     expr(Kind::Try(Box::new(inner)), line)
                 }
+                "all" if matches!(self.peek(), Some(Tok::Word(n)) if n.chars().next().is_some_and(char::is_uppercase)) => expr(Kind::All(self.name()), line),
                 "start" => {
                     let inner = self.postfix();
                     expr(Kind::Start(Box::new(inner)), line)
@@ -733,6 +747,14 @@ pub fn block(nodes: &[Node], labels: &Labels, diags: &mut Vec<Diag>) -> Vec<Stmt
             "for" => {
                 p.pos += 1;
                 p.expect_word("each");
+                if p.eat_word("stored") {
+                    let name = p.name();
+                    p.expect_word("in");
+                    let data = p.name();
+                    p.done();
+                    out.push(Stmt { kind: StmtKind::ForStored { name, data, body: block(&n.children, labels, diags) }, line });
+                    continue;
+                }
                 let name = p.name();
                 if p.eat_words(&["received", "from"]) {
                     let channel = p.expression();
@@ -793,6 +815,30 @@ pub fn block(nodes: &[Node], labels: &Labels, diags: &mut Vec<Diag>) -> Vec<Stmt
                 childless(diags);
                 StmtKind::Send { value, channel }
             }
+            "forget" => {
+                p.pos += 1;
+                let name = p.name();
+                p.done();
+                childless(diags);
+                StmtKind::Forget(name)
+            }
+            "keep" => {
+                p.pos += 1;
+                let value = p.expression();
+                p.done();
+                childless(diags);
+                StmtKind::Keep(value)
+            }
+            "replace" => {
+                p.pos += 1;
+                p.expect_word("all");
+                let data = p.name();
+                p.expect_word("with");
+                let value = p.expression();
+                p.done();
+                childless(diags);
+                StmtKind::ReplaceAll { data, value }
+            }
             "close" => {
                 p.pos += 1;
                 let channel = p.postfix();
@@ -828,7 +874,7 @@ pub fn block(nodes: &[Node], labels: &Labels, diags: &mut Vec<Diag>) -> Vec<Stmt
 }
 
 pub fn function(name: &str, node: &Node, labels: &Labels, diags: &mut Vec<Diag>) -> Function {
-    let mut f = Function { name: name.to_string(), params: Vec::new(), gives: Ty::Nothing, can_fail: false, body: Vec::new(), line: node.line };
+    let mut f = Function { name: name.to_string(), params: Vec::new(), gives: Ty::Nothing, can_fail: false, body: Vec::new(), line: node.line, uses_store: false, changes_store: false };
     let mut start = 0;
     for (i, n) in node.children.iter().enumerate() {
         match first_word(&n.text) {
@@ -889,4 +935,142 @@ pub fn choice(name: &str, node: &Node, labels: &Labels, diags: &mut Vec<Diag>) -
         err(diags, node.line, format!("Choice {name} needs at least one option."));
     }
     c
+}
+
+/// One expression on its own, as used by `do run ...` in a chat and `show ... as` in a screen.
+pub fn expression(text: &str, line: usize, labels: &Labels, diags: &mut Vec<Diag>) -> Expr {
+    let mut p = Parser::new(text, line, labels, diags);
+    let e = p.expression();
+    p.done();
+    e
+}
+
+// ---------- Walking the tree ----------
+
+pub fn each_expr(e: &Expr, f: &mut dyn FnMut(&Expr)) {
+    f(e);
+    match &e.kind {
+        Kind::Str(pieces) => {
+            for p in pieces {
+                if let Piece::Hole(h) = p {
+                    each_expr(h, f);
+                }
+            }
+        }
+        Kind::List(items) => items.iter().for_each(|i| each_expr(i, f)),
+        Kind::Map(pairs) => pairs.iter().for_each(|(k, v)| {
+            each_expr(k, f);
+            each_expr(v, f);
+        }),
+        Kind::Name(_, Some(args)) => args.iter().for_each(|(_, v)| each_expr(v, f)),
+        Kind::Binary(_, l, r) | Kind::At(l, r) | Kind::Otherwise(l, r) => {
+            each_expr(l, f);
+            each_expr(r, f);
+        }
+        Kind::Field(i, _) | Kind::Not(i) | Kind::Negate(i) | Kind::As(i, _) | Kind::LengthOf(i) | Kind::TextOf(i) | Kind::KeysOf(i) | Kind::Try(i) | Kind::Start(i) | Kind::Wait(i) | Kind::Receive(i) => each_expr(i, f),
+        Kind::Int(_) | Kind::Float(_) | Kind::Bool(_) | Kind::Nothing | Kind::EmptyList(_) | Kind::EmptyMap(..) | Kind::NewChannel(_) | Kind::Name(_, None) | Kind::All(_) => {}
+    }
+}
+
+/// Calls `on_stmt` for every statement and `on_expr` for every expression inside `stmts`.
+pub fn each(stmts: &[Stmt], on_stmt: &mut dyn FnMut(&Stmt), on_expr: &mut dyn FnMut(&Expr)) {
+    for s in stmts {
+        on_stmt(s);
+        match &s.kind {
+            StmtKind::Let { value, .. } | StmtKind::Say(value) | StmtKind::Fail(value) | StmtKind::Close(value) | StmtKind::Keep(value) | StmtKind::Expr(value) | StmtKind::ReplaceAll { value, .. } => each_expr(value, on_expr),
+            StmtKind::Change { target: a, value: b } | StmtKind::Add { value: a, list: b } | StmtKind::Send { value: a, channel: b } => {
+                each_expr(a, on_expr);
+                each_expr(b, on_expr);
+            }
+            StmtKind::If { arms, otherwise } => {
+                for (cond, body) in arms {
+                    each_expr(cond, on_expr);
+                    each(body, on_stmt, on_expr);
+                }
+                if let Some(body) = otherwise {
+                    each(body, on_stmt, on_expr);
+                }
+            }
+            StmtKind::While(cond, body) | StmtKind::ForIn { items: cond, body, .. } | StmtKind::ForReceived { channel: cond, body, .. } => {
+                each_expr(cond, on_expr);
+                each(body, on_stmt, on_expr);
+            }
+            StmtKind::ForRange { from, to, body, .. } => {
+                each_expr(from, on_expr);
+                each_expr(to, on_expr);
+                each(body, on_stmt, on_expr);
+            }
+            StmtKind::Match { subject, arms, otherwise } => {
+                each_expr(subject, on_expr);
+                for (_, body, _) in arms {
+                    each(body, on_stmt, on_expr);
+                }
+                if let Some(body) = otherwise {
+                    each(body, on_stmt, on_expr);
+                }
+            }
+            StmtKind::Give(value) => {
+                if let Some(v) = value {
+                    each_expr(v, on_expr);
+                }
+            }
+            StmtKind::Attempt { body, handler } => {
+                each(body, on_stmt, on_expr);
+                each(handler, on_stmt, on_expr);
+            }
+            StmtKind::ForStored { body, .. } => each(body, on_stmt, on_expr),
+            StmtKind::Stop | StmtKind::Skip | StmtKind::Forget(_) => {}
+        }
+    }
+}
+
+/// Works out which functions read or change stored data, directly or through what they call.
+pub fn effects(functions: &mut [Function]) {
+    use std::cell::{Cell, RefCell};
+    let mut calls: Vec<Vec<String>> = Vec::new();
+    for f in functions.iter_mut() {
+        let (reads, writes) = (Cell::new(false), Cell::new(false));
+        let called = RefCell::new(Vec::new());
+        each(
+            &f.body,
+            &mut |s| {
+                if matches!(s.kind, StmtKind::Keep(_) | StmtKind::ReplaceAll { .. } | StmtKind::ForStored { .. }) {
+                    writes.set(true);
+                }
+            },
+            &mut |e| match &e.kind {
+                Kind::All(_) => reads.set(true),
+                Kind::Name(n, _) => called.borrow_mut().push(n.clone()),
+                _ => {}
+            },
+        );
+        f.changes_store = writes.get();
+        f.uses_store = reads.get() || writes.get();
+        calls.push(called.into_inner());
+    }
+    // Spread through calls until nothing changes.
+    loop {
+        let mut changed = false;
+        for i in 0..functions.len() {
+            for name in &calls[i] {
+                let Some(callee) = functions.iter().find(|g| g.name == *name) else { continue };
+                let (uses, changes) = (callee.uses_store, callee.changes_store);
+                if (uses && !functions[i].uses_store) || (changes && !functions[i].changes_store) {
+                    functions[i].uses_store |= uses;
+                    functions[i].changes_store |= changes;
+                    changed = true;
+                }
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+}
+
+/// Text such as "I'll add {amount} to {item}" as an expression, placeholders included.
+pub fn text_expr(text: &str, line: usize, labels: &Labels, diags: &mut Vec<Diag>) -> Expr {
+    let mut p = Parser::new("", line, labels, diags);
+    let pieces = p.pieces(text);
+    expr(Kind::Str(pieces), line)
 }

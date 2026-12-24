@@ -24,11 +24,18 @@ A general-purpose core, compiled to Rust. See [spec/core.md](../spec/core.md).
 | Tasks and channels | Done |
 | `anything` | Done |
 | Functions as MCP tools | Done |
-| Functions that read and change stored data | Planned |
-| Calling functions from `chat`, `flow` and `screen` | Planned |
+| Functions that read and change stored data | Done |
+| Calling functions from `chat` and `screen` | Done |
+| Calling functions from `flow` | Done |
+| Chats that ask the user for values and pass them to functions | Done |
+| Changing and removing single stored rows | Done |
+| Running a flow on its trigger | Planned |
+| Built-in functions: text, sorting, files, arguments, time | Done |
 | Closures, generic functions, interfaces | Planned |
-| Modules and a standard library | Planned |
-| Removing unneeded copies; lightweight tasks | Planned |
+| Programs in several files (`use`) | Done |
+| Namespaces; network and date arithmetic in the standard library | Planned |
+| Reading values in place instead of copying | Done |
+| Removing the remaining unneeded copies; lightweight tasks | Planned |
 
 ## Next: v0.2 — Parser & Validator
 

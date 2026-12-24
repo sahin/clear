@@ -1,0 +1,39 @@
+#!/usr/bin/env clear
+// A small command-line tool: counts the words in a file and writes a report.
+//   clear run examples/wordcount.clear -- notes.txt
+
+product WordCount
+    name "Word Count"
+    version "0.3"
+    description "Counts the words in a text file"
+
+function count_words
+    takes text (string)
+    gives map of string to integer
+    let changeable counts be empty map of string to integer
+    let cleaned be replace_text with text (replace_text with text (lowercase with text text), find ",", put " "), find ".", put " "
+    for each line in split with text cleaned, by "\n"
+        for each word in split with text line, by " "
+            if (trim with text word) is not ""
+                change counts at word to (counts at word otherwise 0) + 1
+    give counts
+
+function report
+    takes counts (map of string to integer)
+    gives string
+    let changeable lines be empty list of string
+    for each word in sort_strings with items (keys of counts)
+        add "{word}: " + (text of (counts at word otherwise 0)) to lines
+    give join with items lines, separator "\n"
+
+function main
+    can fail
+    let path be (arguments at 0) otherwise ""
+    if path is ""
+        fail with "Give the file to count, for example: clear run wordcount.clear -- notes.txt"
+    let counts be count_words with text (try read_file with path path)
+    say report with counts counts
+    let total be length of counts
+    say "{total} different words in {path}"
+    try write_file with path path + ".count", text (report with counts counts)
+    say "Square root of {total} rounds to " + (text of (round with number (square_root with number (total as float))))

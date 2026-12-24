@@ -144,6 +144,75 @@ fn arguments_are_named_and_checked() {
     assert!(out.contains("does not take \"m\"") && out.contains("needs \"n\""), "{out}");
 }
 
+const STOCK: &str = "product T\n    name \"T\"\n\ndata Item\n    field name\n        type string\n    field stock\n        type integer\n        min 0\n    row name \"Cable\", stock 2\n\ncomponent Card\n    input value (string)\n    contains\n        text value\n\nfunction count_items\n    gives integer\n    give length of all Item\n\nfunction clear_out\n    can fail\n    replace all Item with empty list of Item\n\n";
+
+fn stock_problem(name: &str, body: &str) -> String {
+    let (ok, out) = check_source(name, &format!("{STOCK}{body}"));
+    assert!(!ok, "expected a problem, but the file passed:\n{out}");
+    out
+}
+
+#[test]
+fn a_background_task_cannot_use_stored_data() {
+    let out = stock_problem("task", "function main\n    let job be start count_items\n");
+    assert!(out.contains("A background task cannot use stored data yet"), "{out}");
+}
+
+#[test]
+fn storing_a_record_can_fail_and_must_say_so() {
+    let out = stock_problem("keep", "function add_one\n    keep Item with name \"Dock\", stock 1\n");
+    assert!(out.contains("\"keep\" checks the record"), "{out}");
+}
+
+#[test]
+fn a_chat_must_confirm_before_running_a_function_that_changes_data() {
+    let out = stock_problem("chatfn", "chat C\n    when user wants to empty the stock room\n        explain \"I will remove every item.\"\n        do run clear_out\n");
+    assert!(out.contains("changes stored data, so the step needs a confirm step"), "{out}");
+}
+
+#[test]
+fn showing_must_not_change_anything() {
+    let out = stock_problem("showfn", "screen S\n    layout dashboard 1 columns\n    show clear_out as Card\n");
+    assert!(out.contains("Showing something must not change anything"), "{out}");
+}
+
+#[test]
+fn a_stored_loop_can_fail_and_must_say_so() {
+    let out = stock_problem("stored", "function double_all\n    for each stored item in Item\n        change item.stock to item.stock * 2\n");
+    assert!(out.contains("A stored loop checks each changed row"), "{out}");
+}
+
+#[test]
+fn forget_only_works_on_the_row_of_a_stored_loop() {
+    let out = stock_problem("forget", "function f\n    can fail\n    for each item in all Item\n        forget item\n");
+    assert!(out.contains("\"forget\" removes the row of a stored loop"), "{out}");
+}
+
+#[test]
+fn a_chat_asks_before_it_explains() {
+    let out = stock_problem("ask", "chat C\n    when user wants to count\n        explain \"I will count.\"\n        ask who (string) \"Who for?\"\n");
+    assert!(out.contains("Ask before you explain"), "{out}");
+}
+
+#[test]
+fn a_placeholder_must_name_something_that_was_asked() {
+    let out = stock_problem("hole", "chat C\n    when user wants to count\n        explain \"I will count for {who}.\"\n");
+    assert!(out.contains("\"who\" is not defined"), "{out}");
+}
+
+#[test]
+fn a_used_file_that_is_missing_is_reported() {
+    let (ok, out) = check_source("use", "product T\n    name \"T\"\n\nuse \"nowhere.clear\"\n");
+    assert!(!ok);
+    assert!(out.contains("Cannot read \"nowhere.clear\""), "{out}");
+}
+
+#[test]
+fn a_built_in_name_cannot_be_reused() {
+    let out = stock_problem("builtin", "function trim\n    takes text (string)\n    gives string\n    give text\n");
+    assert!(out.contains("\"trim\" is built into Clear"), "{out}");
+}
+
 /// Builds two example programs with cargo and compares what they print. Slow, so it is one test.
 #[test]
 fn programs_run_and_print_what_they_should() {
@@ -158,5 +227,32 @@ fn programs_run_and_print_what_they_should() {
     let (ok, out) = run("workers.clear");
     assert!(ok, "{out}");
     assert!(out.starts_with("Six orders, with tax: 252\nSums: 10 and 60\n{cat: 1, mat: 1}\nIzmir: 18 degrees, country not given\n"), "{out}");
+    // A program that reads and changes stored data, with its data file kept out of the repository.
+    let data = dir.join("inventory.json");
+    let out = dir.join("inventory");
+    let built = Command::new(env!("CARGO_BIN_EXE_clear")).args(["build", &example("inventory.clear"), "--out", &out.to_string_lossy()]).output().unwrap();
+    assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+    let ran = Command::new(out.join("target/release/inventory")).arg("run").env("CLEAR_DATA", &data).output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&ran.stdout), "Stock is worth 3323\nLow: Cable, Dock, Keyboard\ndock now has 6 more in stock\nLow: Cable, Keyboard\nCould not restock. There is no item called Printer.\n");
+    assert!(std::fs::read_to_string(&data).unwrap().contains("\"stock\": 6"), "the change was not saved");
+
+    // Two files, a stored loop that removes rows, and a flow that runs functions.
+    let shop = dir.join("shop");
+    let shop_data = dir.join("shop.json");
+    let built = Command::new(env!("CARGO_BIN_EXE_clear")).args(["build", &example("shop.clear"), "--out", &shop.to_string_lossy()]).output().unwrap();
+    assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+    let bin = shop.join("target/release/shop");
+    let ran = Command::new(&bin).arg("run").env("CLEAR_DATA", &shop_data).output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&ran.stdout), "Total with tax: 416.4\nDesk is a large sale\nLamp is a small sale\nPen is a small sale\nDay one was 1970-01-01 00:00:00\n");
+    let flow = Command::new(&bin).args(["flow", "NightlyClose"]).env("CLEAR_DATA", &shop_data).output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&flow.stdout), "done    run total_sales: 416.4\ndone    run archive_small_sales: 1\nagent   email the summary to the owner\n");
+    assert!(!std::fs::read_to_string(&shop_data).unwrap().contains("Pen"), "the removed row is still stored");
+
+    // Built-in functions: files, text, sorting, arguments.
+    let notes = dir.join("notes.txt");
+    std::fs::write(&notes, "The cat sat.\nThe dog sat, the end.\n").unwrap();
+    let (ok, out) = clear(&["run", &example("wordcount.clear"), "--out", &dir.join("wordcount").to_string_lossy(), "--", &notes.to_string_lossy()]);
+    assert!(ok, "{out}");
+    assert!(out.starts_with("cat: 1\ndog: 1\nend: 1\nsat: 2\nthe: 3\n5 different words in "), "{out}");
     let _ = std::fs::remove_dir_all(&dir);
 }
