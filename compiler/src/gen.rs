@@ -184,7 +184,7 @@ fn gen_data(d: &Data, o: &mut String) {
 }
 
 fn gen_store(m: &Model, o: &mut String) {
-    let _ = writeln!(o, "#[derive(Clone, Debug, Default)]\npub struct Store {{");
+    let _ = writeln!(o, "#[derive(Clone, Debug, Default, PartialEq)]\npub struct Store {{");
     for d in &m.data {
         let _ = writeln!(o, "    pub {}: Vec<{}>,", snake(&d.name), d.name);
     }
@@ -482,18 +482,38 @@ fn gen_screens(m: &Model, o: &mut String) {
 fn gen_intent(m: &Model, i: &Intent, id: &str, o: &mut String) -> String {
     let mut body = String::new();
     let (mut explain, mut confirm, mut changes) = (String::new(), None, false);
+    let mut asks: Vec<String> = Vec::new();
     for (n, step) in i.steps.iter().enumerate() {
         match step {
-            Step::Explain(t) => {
+            Step::Ask { name, ty, prompt } => {
+                let (kind, read, rust) = match ty {
+                    crate::lang::Ty::Int => ("integer", "answer_integer", "i64"),
+                    crate::lang::Ty::Float => ("float", "answer_float", "f64"),
+                    crate::lang::Ty::Bool => ("boolean", "answer_boolean", "bool"),
+                    _ => ("string", "answer_string", "String"),
+                };
+                asks.push(format!("runtime::AskDef {{ name: {0}, kind: {1}, prompt: {2} }}", q(name), q(kind), q(prompt)));
+                // Until the user has answered, the intent stops here and nothing below runs.
+                let _ = writeln!(body, "    let v_{name}: {rust} = match runtime::{read}(answers, {0}) {{\n        Some(v) => v,\n        None => {{\n            out.push(StepOut::Ask {{ name: {0}, kind: {1}, prompt: {2} }});\n            return out;\n        }}\n    }};", q(name), q(kind), q(prompt));
+            }
+            Step::Explain(t, filled) => {
                 if explain.is_empty() {
                     explain = t.clone();
                 }
-                let _ = writeln!(body, "    out.push(StepOut::Explain(String::from({})));", q(t));
+                let text = match filled {
+                    Some(e) => crate::emit::expression(m, &crate::types::symbols(m, &m.functions, &m.choices, &mut Vec::new()), e),
+                    None => format!("String::from({})", q(t)),
+                };
+                let _ = writeln!(body, "    out.push(StepOut::Explain({text}));");
             }
-            Step::Confirm(t) => {
+            Step::Confirm(t, filled) => {
                 confirm = Some(t.clone());
+                let text = match filled {
+                    Some(e) => crate::emit::expression(m, &crate::types::symbols(m, &m.functions, &m.choices, &mut Vec::new()), e),
+                    None => format!("String::from({})", q(t)),
+                };
                 // Nothing below this line runs until the user has said yes.
-                let _ = writeln!(body, "    if !confirmed {{\n        out.push(StepOut::Confirm(String::from({})));\n        return out;\n    }}", q(t));
+                let _ = writeln!(body, "    if !confirmed {{\n        out.push(StepOut::Confirm({text}));\n        return out;\n    }}");
             }
             Step::DoSet { data, field, value, cond } => {
                 changes = true;
@@ -534,14 +554,15 @@ fn gen_intent(m: &Model, i: &Intent, id: &str, o: &mut String) -> String {
             }
         }
     }
-    let _ = writeln!(o, "fn {id}(store: &mut Store, confirmed: bool) -> Vec<StepOut> {{\n    let _ = (&store, confirmed);\n    let mut out = Vec::new();\n{body}    out\n}}\n");
+    let _ = writeln!(o, "fn {id}(store: &mut Store, confirmed: bool, answers: &Value) -> Vec<StepOut> {{\n    let _ = (&store, confirmed, answers);\n    let mut out = Vec::new();\n{body}    out\n}}\n");
     format!(
-        "IntentDef {{ id: {}, title: {}, examples: {}, explain: {}, confirm: {}, changes: {changes}, run: {id} }}",
+        "IntentDef {{ id: {}, title: {}, examples: {}, explain: {}, confirm: {}, asks: &[{}], changes: {changes}, run: {id} }}",
         q(id),
         q(&i.title),
         str_slice(&i.examples),
         q(&explain),
-        confirm.map_or("None".to_string(), |c| format!("Some({})", q(&c)))
+        confirm.map_or("None".to_string(), |c| format!("Some({})", q(&c))),
+        asks.join(", ")
     )
 }
 
@@ -554,6 +575,38 @@ fn gen_chats(m: &Model, o: &mut String) {
         let _ = writeln!(defs, "    ChatDef {{\n        name: {},\n        greeting: {},\n        intents: &[\n            {},\n        ],\n        otherwise: {},\n    }},", q(&c.name), q(&c.greeting), intents.join(",\n            "), otherwise.map_or("None".to_string(), |x| format!("Some({x})")));
     }
     let _ = writeln!(o, "pub static CHATS: &[ChatDef] = &[\n{defs}];\n");
+}
+
+fn gen_flows(m: &Model, o: &mut String) {
+    let sym = crate::types::symbols(m, &m.functions, &m.choices, &mut Vec::new());
+    let mut defs = String::new();
+    for f in &m.flows {
+        let id = format!("flow_{}", snake(&f.name));
+        let mut body = String::new();
+        let mut changes = false;
+        for (text, call) in &f.lines {
+            match call {
+                None => {
+                    let _ = writeln!(body, "    out.push(StepOut::Agent(String::from({})));", q(text));
+                }
+                Some(e) => {
+                    let called = crate::types::called(m, e);
+                    changes |= called.iter().any(|c| c.changes_store);
+                    let code = crate::emit::expression(m, &sym, e);
+                    let report = if e.ty == crate::lang::Ty::Nothing { format!("out.push(StepOut::Did(String::from({})));", q(text)) } else { format!("out.push(StepOut::Did(format!(\"{{}}: {{}}\", {}, core::show(&result))));", q(text)) };
+                    if called.first().is_some_and(|c| c.can_fail) {
+                        // A failed step ends the flow; later steps do not run.
+                        let _ = writeln!(body, "    match {code} {{\n        Ok(result) => {{\n            let _ = &result;\n            {report}\n        }}\n        Err(problem) => {{\n            out.push(StepOut::Failed(format!(\"{{}}: {{problem}}\", {})));\n            return out;\n        }}\n    }}", q(text));
+                    } else {
+                        let _ = writeln!(body, "    {{\n        let result = {code};\n        let _ = &result;\n        {report}\n    }}");
+                    }
+                }
+            }
+        }
+        let _ = writeln!(o, "fn {id}(store: &mut Store) -> Vec<StepOut> {{\n    let _ = &store;\n    let mut out = Vec::new();\n{body}    out\n}}\n");
+        let _ = writeln!(defs, "    runtime::FlowDef {{ name: {}, trigger: {}, changes: {changes}, run: {id} }},", q(&f.name), q(&f.trigger));
+    }
+    let _ = writeln!(o, "pub static FLOWS: &[runtime::FlowDef] = &[\n{defs}];\n");
 }
 
 pub fn rust(m: &Model, source_name: &str) -> String {
@@ -569,6 +622,7 @@ pub fn rust(m: &Model, source_name: &str) -> String {
     }
     gen_screens(m, &mut o);
     gen_chats(m, &mut o);
+    gen_flows(m, &mut o);
     let sym = crate::types::symbols(m, &m.functions, &m.choices, &mut Vec::new());
     o.push_str(&crate::emit::rust(m, &sym, &m.functions, &m.choices));
     o.push_str("fn main() {\n    runtime::main();\n}\n");
@@ -613,6 +667,9 @@ pub fn tool_names(m: &Model) -> Vec<String> {
         for i in &c.intents {
             out.push(format!("{}_{}", snake(&c.name), snake(&i.title)));
         }
+    }
+    for f in &m.flows {
+        out.push(format!("flow_{}", snake(&f.name)));
     }
     out.push("undo_last_change".to_string());
     out

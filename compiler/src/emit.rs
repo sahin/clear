@@ -63,6 +63,8 @@ struct Emitter<'a> {
     /// Whether the function being written returns a Result.
     fails: bool,
     out: String,
+    /// Inside a stored loop: how many ordinary loops are open within it. None outside one.
+    stored_depth: Option<usize>,
 }
 
 impl<'a> Emitter<'a> {
@@ -75,6 +77,19 @@ impl<'a> Emitter<'a> {
 
     fn field_ident(&self, name: &str) -> String {
         crate::gen::field_ident(name)
+    }
+
+    /// `e` for reading in place. A variable, or a field of one, is looked at where it is instead of being
+    /// copied first, which is what keeps reading one item of a long list from copying the whole list.
+    fn view(&self, e: &Expr) -> String {
+        match &e.kind {
+            Kind::Name(n, None) if !self.sym.functions.contains_key(n) && !self.sym.variants.contains_key(n) && self.model.data(n).is_none() => var(n),
+            Kind::Field(inner, field) => match &inner.ty {
+                Ty::Record(r) if self.enum_field(r, field).is_none() => format!("{}.{}", self.view(inner), self.field_ident(field)),
+                _ => self.expr(e),
+            },
+            _ => self.expr(e),
+        }
     }
 
     fn expr(&self, e: &Expr) -> String {
@@ -94,7 +109,7 @@ impl<'a> Emitter<'a> {
                             Piece::Text(t) => template.push_str(&t.replace('{', "{{").replace('}', "}}")),
                             Piece::Hole(h) => {
                                 template.push_str("{}");
-                                args.push(format!("core::show(&{})", self.expr(h)));
+                                args.push(format!("core::show(&{})", self.view(h)));
                             }
                         }
                     }
@@ -110,10 +125,10 @@ impl<'a> Emitter<'a> {
             Kind::Field(inner, field) => match &inner.ty {
                 Ty::Record(r) if self.enum_field(r, field).is_some() => format!("{}.{}.as_str().to_string()", self.place(inner), self.field_ident(field)),
                 Ty::Record(_) => format!("{}.{}.clone()", self.place(inner), self.field_ident(field)),
-                _ => format!("core::any_field(&{}, {})", self.expr(inner), q(field)),
+                _ => format!("core::any_field(&{}, {})", self.view(inner), q(field)),
             },
             Kind::Binary(op, l, r) => {
-                let (a, b) = (self.expr(l), self.expr(r));
+                let (a, b) = (self.view(l), self.view(r));
                 match op.as_str() {
                     "+" if l.ty == Ty::Str => format!("format!(\"{{}}{{}}\", {a}, {b})"),
                     "/" if l.ty == Ty::Int => format!("core::divide({a}, {b})"),
@@ -142,13 +157,13 @@ impl<'a> Emitter<'a> {
             Kind::Not(inner) => format!("(!{})", self.expr(inner)),
             Kind::Negate(inner) => format!("(-{})", self.expr(inner)),
             Kind::At(inner, index) => match &inner.ty {
-                Ty::List(_) => format!("core::at(&{}, {})", self.expr(inner), self.expr(index)),
-                Ty::Map(..) => format!("{}.get(&{}).cloned()", self.expr(inner), self.expr(index)),
-                _ if index.ty == Ty::Str => format!("core::any_field(&{}, {}.as_str())", self.expr(inner), self.expr(index)),
-                _ => format!("core::any_index(&{}, {})", self.expr(inner), self.expr(index)),
+                Ty::List(_) => format!("core::at(&{}, {})", self.view(inner), self.view(index)),
+                Ty::Map(..) => format!("{}.get(&{}).cloned()", self.view(inner), self.view(index)),
+                _ if index.ty == Ty::Str => format!("core::any_field(&{}, {}.as_str())", self.view(inner), self.view(index)),
+                _ => format!("core::any_index(&{}, {})", self.view(inner), self.view(index)),
             },
             Kind::As(inner, target) => {
-                let v = self.expr(inner);
+                let v = self.view(inner);
                 match (&inner.ty, target) {
                     (Ty::Str, Ty::Any) => format!("core::text_as_any(&{v})"),
                     (_, Ty::Any) => format!("core::ToAny::to_any(&{v})"),
@@ -157,17 +172,17 @@ impl<'a> Emitter<'a> {
                     (Ty::Str, Ty::Int) => format!("{v}.trim().parse::<i64>().ok()"),
                     (Ty::Str, Ty::Float) => format!("{v}.trim().parse::<f64>().ok()"),
                     (Ty::Str, Ty::Bool) => format!("{v}.trim().parse::<bool>().ok()"),
-                    (Ty::Str, Ty::Str) => format!("Some({v})"),
+                    (Ty::Str, Ty::Str) => format!("Some({v}.clone())"),
                     (Ty::Any, Ty::Str) => format!("core::any_as_string(&{v})"),
                     (Ty::Any, Ty::Int) => format!("core::any_as_integer(&{v})"),
                     (Ty::Any, Ty::Float) => format!("core::any_as_float(&{v})"),
                     (Ty::Any, Ty::Bool) => format!("core::any_as_boolean(&{v})"),
-                    _ => v,
+                    _ => self.expr(inner),
                 }
             }
-            Kind::LengthOf(inner) => format!("core::Len::length(&{})", self.expr(inner)),
-            Kind::TextOf(inner) => format!("core::show(&{})", self.expr(inner)),
-            Kind::KeysOf(inner) => format!("{}.keys().cloned().collect::<Vec<_>>()", self.expr(inner)),
+            Kind::LengthOf(inner) => format!("core::Len::length(&{})", self.view(inner)),
+            Kind::TextOf(inner) => format!("core::show(&{})", self.view(inner)),
+            Kind::KeysOf(inner) => format!("{}.keys().cloned().collect::<Vec<_>>()", self.view(inner)),
             Kind::Try(inner) => format!("{}?", self.expr(inner)),
             Kind::Otherwise(l, r) => {
                 let fallible = match &l.kind {
@@ -260,6 +275,17 @@ impl<'a> Emitter<'a> {
         let _ = writeln!(self.out, "{}{text}", "    ".repeat(pad));
     }
 
+    /// The body of an ordinary loop. Inside it, "stop" and "skip" mean that loop.
+    fn inner_loop(&mut self, stmts: &[Stmt], pad: usize) {
+        if let Some(d) = self.stored_depth.as_mut() {
+            *d += 1;
+        }
+        self.block(stmts, pad);
+        if let Some(d) = self.stored_depth.as_mut() {
+            *d -= 1;
+        }
+    }
+
     fn block(&mut self, stmts: &[Stmt], pad: usize) {
         for s in stmts {
             self.stmt(s, pad);
@@ -292,7 +318,7 @@ impl<'a> Emitter<'a> {
                 self.line(pad, &format!("{} = {rhs};", self.place(target)));
             }
             StmtKind::Add { value, list } => self.line(pad, &format!("{}.push({});", self.place(list), self.expr(value))),
-            StmtKind::Say(value) => self.line(pad, &format!("println!(\"{{}}\", core::show(&{}));", self.expr(value))),
+            StmtKind::Say(value) => self.line(pad, &format!("println!(\"{{}}\", core::show(&{}));", self.view(value))),
             StmtKind::If { arms, otherwise } => {
                 for (i, (cond, body)) in arms.iter().enumerate() {
                     self.line(pad, &format!("{}if {} {{", if i == 0 { "" } else { "} else " }, self.expr(cond)));
@@ -306,22 +332,22 @@ impl<'a> Emitter<'a> {
             }
             StmtKind::While(cond, body) => {
                 self.line(pad, &format!("while {} {{", self.expr(cond)));
-                self.block(body, pad + 1);
+                self.inner_loop(body, pad + 1);
                 self.line(pad, "}");
             }
             StmtKind::ForIn { name, items, body } => {
                 self.line(pad, &format!("for {} in {} {{", var(name), self.expr(items)));
-                self.block(body, pad + 1);
+                self.inner_loop(body, pad + 1);
                 self.line(pad, "}");
             }
             StmtKind::ForRange { name, from, to, body } => {
                 self.line(pad, &format!("for {} in {}..={} {{", var(name), self.expr(from), self.expr(to)));
-                self.block(body, pad + 1);
+                self.inner_loop(body, pad + 1);
                 self.line(pad, "}");
             }
             StmtKind::ForReceived { name, channel, body } => {
                 self.line(pad, &format!("while let Some({}) = {}.receive() {{", var(name), self.expr(channel)));
-                self.block(body, pad + 1);
+                self.inner_loop(body, pad + 1);
                 self.line(pad, "}");
             }
             StmtKind::Match { subject, arms, otherwise } => {
@@ -351,8 +377,41 @@ impl<'a> Emitter<'a> {
                 let v = value.as_ref().map(|v| self.expr(v)).unwrap_or_else(|| "()".into());
                 self.line(pad, &if self.fails { format!("return Ok({v});") } else { format!("return {v};") });
             }
+            // Directly inside a stored loop, leaving the round must still write the row back.
+            StmtKind::Stop if self.stored_depth == Some(0) => {
+                self.line(pad, "stopped = true;");
+                self.line(pad, "break 'row;");
+            }
+            StmtKind::Skip if self.stored_depth == Some(0) => self.line(pad, "break 'row;"),
             StmtKind::Stop => self.line(pad, "break;"),
             StmtKind::Skip => self.line(pad, "continue;"),
+            StmtKind::Forget(_) => self.line(pad, "forget = true;"),
+            StmtKind::ForStored { name, data, body } => {
+                // The loop works on a copy and writes it back only when it finishes, so a failure
+                // part-way through leaves the stored rows exactly as they were.
+                let table = crate::gen::snake(data);
+                self.line(pad, "{");
+                self.line(pad + 1, &format!("let mut rows = store.{table}.clone();"));
+                self.line(pad + 1, "let mut at = 0usize;");
+                self.line(pad + 1, "let mut stopped = false;");
+                self.line(pad + 1, "while at < rows.len() && !stopped {");
+                self.line(pad + 2, &format!("let mut {} = rows[at].clone();", var(name)));
+                self.line(pad + 2, "let mut forget = false;");
+                self.line(pad + 2, "'row: {");
+                let outer = self.stored_depth.replace(0);
+                self.block(body, pad + 3);
+                self.stored_depth = outer;
+                self.line(pad + 2, "}");
+                self.line(pad + 2, "if forget {");
+                self.line(pad + 3, "rows.remove(at);");
+                self.line(pad + 2, "} else {");
+                self.line(pad + 3, &format!("rows[at] = {data}::from_json(&{}.to_json())?;", var(name)));
+                self.line(pad + 3, "at += 1;");
+                self.line(pad + 2, "}");
+                self.line(pad + 1, "}");
+                self.line(pad + 1, &format!("store.{table} = rows;"));
+                self.line(pad, "}");
+            }
             StmtKind::Fail(value) => self.line(pad, &format!("return Err({});", self.expr(value))),
             StmtKind::Send { value, channel } => self.line(pad, &format!("{}.send({});", self.expr(channel), self.expr(value))),
             StmtKind::Close(channel) => self.line(pad, &format!("{}.close();", self.expr(channel))),
@@ -375,8 +434,10 @@ impl<'a> Emitter<'a> {
                 // The attempt is a small function of its own: a failure inside it ends it, and only it.
                 self.line(pad, "match (|| -> Result<(), String> {");
                 let outer = std::mem::replace(&mut self.fails, true);
+                let outer_stored = self.stored_depth.take();
                 self.block(body, pad + 1);
                 self.fails = outer;
+                self.stored_depth = outer_stored;
                 self.line(pad + 1, "Ok(())");
                 self.line(pad, "})() {");
                 self.line(pad + 1, "Ok(()) => {}");
@@ -423,7 +484,7 @@ pub fn rust(model: &Model, sym: &Symbols, functions: &[Function], choices: &[Cho
             params.insert(0, "store: &mut Store".to_string());
         }
         let _ = writeln!(o, "pub fn {}({}) -> {} {{", func(&f.name), params.join(", "), result_type(&f.gives, f.can_fail));
-        let mut e = Emitter { sym, model, fails: f.can_fail, out: String::new() };
+        let mut e = Emitter { sym, model, fails: f.can_fail, out: String::new(), stored_depth: None };
         e.block(&f.body, 1);
         o.push_str(&e.out);
         // The checker has shown that a function which gives a value always reaches "give".
@@ -459,5 +520,5 @@ pub fn rust(model: &Model, sym: &Symbols, functions: &[Function], choices: &[Cho
 
 /// One checked expression as Rust, for use outside a function body. `store` must be in scope there.
 pub fn expression(model: &Model, sym: &Symbols, e: &Expr) -> String {
-    Emitter { sym, model, fails: false, out: String::new() }.expr(e)
+    Emitter { sym, model, fails: false, out: String::new(), stored_depth: None }.expr(e)
 }

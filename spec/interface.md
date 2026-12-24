@@ -1,6 +1,6 @@
 # Interface
 
-> **Status:** Draft for v0.2, subject to change. The compiler builds `chat`, `component`, dashboards, and filters today. `generate view` with a model, `ask`, `{placeholders}`, `classes`, and the `metal` and `webgpu` backends are specified here and not built. See [execution.md](execution.md).
+> **Status:** Draft for v0.2, subject to change. The compiler builds `chat` (including `ask` and `{placeholders}`), `component`, dashboards, and filters today. `generate view` with a model, `suggest`, `classes`, and the `metal` and `webgpu` backends are specified here and not built. The chat example below uses forms the compiler does not accept yet (`ask which Customer`, `{customer.name}`); see [core.md](core.md) for the forms that compile. See [execution.md](execution.md).
 
 This chapter describes how a Clear file talks to people: chat workflows, components, dashboards, generated views, and how all of them are drawn.
 
@@ -55,7 +55,7 @@ An intent starts with `when user wants to <intent in English>` and contains step
 | Step | Meaning |
 |------|---------|
 | `example "<phrase>"` | A sample message for this intent. Used for matching, as a suggestion chip, and as a test |
-| `ask <what>` | Collect a missing value. The runtime renders the right input for the type |
+| `ask name (type) "question"` | Collect a value from the user. The type is `string`, `integer`, `float` or `boolean`. The answer fills `{name}` in later text and can be passed to a function |
 | `explain "<text>"` | Tell the user what is about to happen, before it happens |
 | `confirm "<question>"` | Wait for a yes. A no ends the intent with nothing changed |
 | `do <action>` | Change something: `do set` a field, or `do run <function>` from the [core language](core.md) |

@@ -177,6 +177,37 @@ fn showing_must_not_change_anything() {
 }
 
 #[test]
+fn a_stored_loop_can_fail_and_must_say_so() {
+    let out = stock_problem("stored", "function double_all\n    for each stored item in Item\n        change item.stock to item.stock * 2\n");
+    assert!(out.contains("A stored loop checks each changed row"), "{out}");
+}
+
+#[test]
+fn forget_only_works_on_the_row_of_a_stored_loop() {
+    let out = stock_problem("forget", "function f\n    can fail\n    for each item in all Item\n        forget item\n");
+    assert!(out.contains("\"forget\" removes the row of a stored loop"), "{out}");
+}
+
+#[test]
+fn a_chat_asks_before_it_explains() {
+    let out = stock_problem("ask", "chat C\n    when user wants to count\n        explain \"I will count.\"\n        ask who (string) \"Who for?\"\n");
+    assert!(out.contains("Ask before you explain"), "{out}");
+}
+
+#[test]
+fn a_placeholder_must_name_something_that_was_asked() {
+    let out = stock_problem("hole", "chat C\n    when user wants to count\n        explain \"I will count for {who}.\"\n");
+    assert!(out.contains("\"who\" is not defined"), "{out}");
+}
+
+#[test]
+fn a_used_file_that_is_missing_is_reported() {
+    let (ok, out) = check_source("use", "product T\n    name \"T\"\n\nuse \"nowhere.clear\"\n");
+    assert!(!ok);
+    assert!(out.contains("Cannot read \"nowhere.clear\""), "{out}");
+}
+
+#[test]
 fn a_built_in_name_cannot_be_reused() {
     let out = stock_problem("builtin", "function trim\n    takes text (string)\n    gives string\n    give text\n");
     assert!(out.contains("\"trim\" is built into Clear"), "{out}");
@@ -204,6 +235,18 @@ fn programs_run_and_print_what_they_should() {
     let ran = Command::new(out.join("target/release/inventory")).arg("run").env("CLEAR_DATA", &data).output().unwrap();
     assert_eq!(String::from_utf8_lossy(&ran.stdout), "Stock is worth 3323\nLow: Cable, Dock, Keyboard\ndock now has 6 more in stock\nLow: Cable, Keyboard\nCould not restock. There is no item called Printer.\n");
     assert!(std::fs::read_to_string(&data).unwrap().contains("\"stock\": 6"), "the change was not saved");
+
+    // Two files, a stored loop that removes rows, and a flow that runs functions.
+    let shop = dir.join("shop");
+    let shop_data = dir.join("shop.json");
+    let built = Command::new(env!("CARGO_BIN_EXE_clear")).args(["build", &example("shop.clear"), "--out", &shop.to_string_lossy()]).output().unwrap();
+    assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+    let bin = shop.join("target/release/shop");
+    let ran = Command::new(&bin).arg("run").env("CLEAR_DATA", &shop_data).output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&ran.stdout), "Total with tax: 416.4\nDesk is a large sale\nLamp is a small sale\nPen is a small sale\nDay one was 1970-01-01 00:00:00\n");
+    let flow = Command::new(&bin).args(["flow", "NightlyClose"]).env("CLEAR_DATA", &shop_data).output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&flow.stdout), "done    run total_sales: 416.4\ndone    run archive_small_sales: 1\nagent   email the summary to the owner\n");
+    assert!(!std::fs::read_to_string(&shop_data).unwrap().contains("Pen"), "the removed row is still stored");
 
     // Built-in functions: files, text, sorting, arguments.
     let notes = dir.join("notes.txt");

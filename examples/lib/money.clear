@@ -1,0 +1,17 @@
+// Used by examples/shop.clear. A used file gives its functions, choices and data to the file that uses it.
+
+choice Size
+    small
+    large
+
+function with_tax
+    takes amount (float), rate (float)
+    gives float
+    give amount + amount * rate
+
+function size_of
+    takes amount (float)
+    gives Size
+    if amount > 100
+        give large
+    give small

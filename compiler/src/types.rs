@@ -44,6 +44,8 @@ struct Checker<'a, 'b> {
     can_fail: bool,
     in_loop: usize,
     in_attempt: usize,
+    /// The row variable of the stored loop we are inside, if any.
+    stored: Option<String>,
 }
 
 fn is_copy_number(t: &Ty) -> bool {
@@ -739,6 +741,32 @@ impl<'a, 'b> Checker<'a, 'b> {
                     (Some(v), t) => self.want(v, t, "The value given back"),
                 }
             }
+            StmtKind::ForStored { name, data, body } => {
+                if !self.can_fail && self.in_attempt == 0 {
+                    self.err(line, "A stored loop checks each changed row against its data block and fails if one does not fit. Mark this function \"can fail\", or put the loop in an \"attempt\".");
+                }
+                if self.stored.is_some() {
+                    self.err(line, "A stored loop cannot be inside another stored loop.");
+                }
+                if self.sym.model.data(data).is_none() {
+                    let names: Vec<String> = self.sym.model.data.iter().map(|d| d.name.clone()).collect();
+                    self.err(line, format!("No data block named {data}.{}", nearest(data, &names)));
+                }
+                let (name, row) = (name.clone(), Ty::Record(data.clone()));
+                let outer = self.stored.replace(name.clone());
+                self.scopes.push(HashMap::new());
+                self.declare(&name, row, true, line);
+                self.in_loop += 1;
+                self.block(body);
+                self.in_loop -= 1;
+                self.scopes.pop();
+                self.stored = outer;
+            }
+            StmtKind::Forget(name) => {
+                if self.stored.as_deref() != Some(name.as_str()) || self.in_attempt > 0 && self.stored.is_none() {
+                    self.err(line, format!("\"forget\" removes the row of a stored loop, and \"{name}\" is not one. Write it inside: for each stored {name} in ..."));
+                }
+            }
             StmtKind::Stop | StmtKind::Skip => {
                 if self.in_loop == 0 {
                     self.err(line, "\"stop\" and \"skip\" belong inside a loop.");
@@ -788,10 +816,12 @@ impl<'a, 'b> Checker<'a, 'b> {
             StmtKind::Attempt { body, handler } => {
                 // Inside the attempt, loops outside it cannot be stopped from here.
                 let outer_loop = std::mem::replace(&mut self.in_loop, 0);
+                let outer_stored = self.stored.take();
                 self.in_attempt += 1;
                 self.block(body);
                 self.in_attempt -= 1;
                 self.in_loop = outer_loop;
+                self.stored = outer_stored;
                 self.scopes.push(HashMap::new());
                 self.scopes.last_mut().unwrap().insert("problem".to_string(), (Ty::Str, false));
                 self.block(handler);
@@ -875,7 +905,7 @@ pub fn symbols<'a>(model: &'a Model, functions: &[Function], choices: &[Choice],
 pub fn check(model: &Model, functions: &mut [Function], choices: &mut [Choice], diags: &mut Vec<Diag>) {
     // First pass: resolve written types, so "Shape" is known to be a choice and "Customer" a data block.
     let draft = symbols(model, functions, choices, &mut Vec::new());
-    let mut resolver = Checker { sym: &draft, diags, scopes: vec![HashMap::new()], gives: Ty::Nothing, can_fail: false, in_loop: 0, in_attempt: 0 };
+    let mut resolver = Checker { sym: &draft, diags, scopes: vec![HashMap::new()], gives: Ty::Nothing, can_fail: false, in_loop: 0, in_attempt: 0, stored: None };
     let mut resolved_choices = choices.to_vec();
     for c in resolved_choices.iter_mut() {
         for (_, fields) in c.variants.iter_mut() {
@@ -897,7 +927,7 @@ pub fn check(model: &Model, functions: &mut [Function], choices: &mut [Choice], 
 
     let sym = symbols(model, functions, choices, diags);
     for f in functions.iter_mut() {
-        let mut c = Checker { sym: &sym, diags, scopes: vec![HashMap::new()], gives: f.gives.clone(), can_fail: f.can_fail, in_loop: 0, in_attempt: 0 };
+        let mut c = Checker { sym: &sym, diags, scopes: vec![HashMap::new()], gives: f.gives.clone(), can_fail: f.can_fail, in_loop: 0, in_attempt: 0, stored: None };
         for (name, ty) in &f.params {
             c.declare(name, ty.clone(), false, f.line);
         }
@@ -934,15 +964,18 @@ pub fn builtins() -> Vec<(&'static str, Vec<(&'static str, Ty)>, Ty, bool)> {
         ("arguments", vec![], strings(), false),
         ("ask", vec![("prompt", Ty::Str)], Ty::Maybe(Box::new(Ty::Str)), false),
         ("now", vec![], Ty::Int, false),
+        ("date_text", vec![("seconds", Ty::Int)], Ty::Str, false),
+        ("to_json", vec![("value", Ty::Any)], Ty::Str, false),
         ("sleep", vec![("seconds", Ty::Float)], Ty::Nothing, false),
     ]
 }
 
 /// Checks one expression that stands outside any function: a chat's `do run` or a screen's `show`.
 /// A failure of the call is handled by the caller, so it is not reported here.
-pub fn check_standalone(model: &Model, e: &mut Expr, diags: &mut Vec<Diag>) -> Ty {
+pub fn check_standalone(model: &Model, e: &mut Expr, locals: &[(String, Ty)], diags: &mut Vec<Diag>) -> Ty {
     let sym = symbols(model, &model.functions, &model.choices, &mut Vec::new());
-    let mut c = Checker { sym: &sym, diags, scopes: vec![HashMap::new()], gives: Ty::Nothing, can_fail: true, in_loop: 0, in_attempt: 0 };
+    let scope: HashMap<String, (Ty, bool)> = locals.iter().map(|(n, t)| (n.clone(), (t.clone(), false))).collect();
+    let mut c = Checker { sym: &sym, diags, scopes: vec![scope], gives: Ty::Nothing, can_fail: true, in_loop: 0, in_attempt: 0, stored: None };
     c.expr(e, None, true)
 }
 

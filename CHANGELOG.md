@@ -8,6 +8,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- Chats ask the user for values with `ask`, fill `{placeholders}` from the answers, and pass them to functions
+- `for each stored <row> in <Data>` changes rows in place, and `forget` removes one
+- `use "other.clear"` splits a program across files
+- Flows run functions: `run <function>` lines are compiled, and a flow is an MCP tool and an app command
+- Built-ins `date_text` and `to_json`
+
+### Changed
+
+- Reading a value no longer copies it first. A benchmark that took over 9 seconds now takes 0.05
+
 - Functions read and change stored data: `all <Data>`, `keep`, `replace all`
 - Dashboards show what a function gives; chats run functions with `do run`, under the explain-then-act contract
 - Built-in functions for text, sorting, numbers, files, arguments, input and time

@@ -188,6 +188,10 @@ pub enum StmtKind {
     ForIn { name: String, items: Expr, body: Vec<Stmt> },
     ForRange { name: String, from: Expr, to: Expr, body: Vec<Stmt> },
     ForReceived { name: String, channel: Expr, body: Vec<Stmt> },
+    /// Goes through the stored rows of a data block. The row can be changed, or forgotten.
+    ForStored { name: String, data: String, body: Vec<Stmt> },
+    /// Removes the row a stored loop is on.
+    Forget(String),
     Match { subject: Expr, arms: Vec<(String, Vec<Stmt>, usize)>, otherwise: Option<Vec<Stmt>> },
     Give(Option<Expr>),
     Stop,
@@ -743,6 +747,14 @@ pub fn block(nodes: &[Node], labels: &Labels, diags: &mut Vec<Diag>) -> Vec<Stmt
             "for" => {
                 p.pos += 1;
                 p.expect_word("each");
+                if p.eat_word("stored") {
+                    let name = p.name();
+                    p.expect_word("in");
+                    let data = p.name();
+                    p.done();
+                    out.push(Stmt { kind: StmtKind::ForStored { name, data, body: block(&n.children, labels, diags) }, line });
+                    continue;
+                }
                 let name = p.name();
                 if p.eat_words(&["received", "from"]) {
                     let channel = p.expression();
@@ -802,6 +814,13 @@ pub fn block(nodes: &[Node], labels: &Labels, diags: &mut Vec<Diag>) -> Vec<Stmt
                 p.done();
                 childless(diags);
                 StmtKind::Send { value, channel }
+            }
+            "forget" => {
+                p.pos += 1;
+                let name = p.name();
+                p.done();
+                childless(diags);
+                StmtKind::Forget(name)
             }
             "keep" => {
                 p.pos += 1;
@@ -999,7 +1018,8 @@ pub fn each(stmts: &[Stmt], on_stmt: &mut dyn FnMut(&Stmt), on_expr: &mut dyn Fn
                 each(body, on_stmt, on_expr);
                 each(handler, on_stmt, on_expr);
             }
-            StmtKind::Stop | StmtKind::Skip => {}
+            StmtKind::ForStored { body, .. } => each(body, on_stmt, on_expr),
+            StmtKind::Stop | StmtKind::Skip | StmtKind::Forget(_) => {}
         }
     }
 }
@@ -1014,7 +1034,7 @@ pub fn effects(functions: &mut [Function]) {
         each(
             &f.body,
             &mut |s| {
-                if matches!(s.kind, StmtKind::Keep(_) | StmtKind::ReplaceAll { .. }) {
+                if matches!(s.kind, StmtKind::Keep(_) | StmtKind::ReplaceAll { .. } | StmtKind::ForStored { .. }) {
                     writes.set(true);
                 }
             },
@@ -1046,4 +1066,11 @@ pub fn effects(functions: &mut [Function]) {
             break;
         }
     }
+}
+
+/// Text such as "I'll add {amount} to {item}" as an expression, placeholders included.
+pub fn text_expr(text: &str, line: usize, labels: &Labels, diags: &mut Vec<Diag>) -> Expr {
+    let mut p = Parser::new("", line, labels, diags);
+    let pieces = p.pieces(text);
+    expr(Kind::Str(pieces), line)
 }

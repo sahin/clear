@@ -54,29 +54,33 @@ function running_low
         give "Nothing is running low"
     give join with items (sort_strings with items names), separator ", "
 
-// Adds stock to one item. The new row is checked against the data block when it is saved.
+// Adds stock to one item. A stored loop changes rows in place; each changed row is checked
+// against the data block, and nothing is written unless the whole loop finishes.
 function restock
     takes name (string), amount (integer)
     gives string
     can fail
     if amount <= 0
         fail with "The amount to add must be more than zero."
-    let changeable items be all Item
     let changeable found be false
-    for each position from 0 to (length of items) - 1
-        match items at position
-            when value
-                if (lowercase with text value.name) is (lowercase with text name)
-                    let changeable updated be value
-                    change updated.stock to value.stock + amount
-                    change items at position to updated
-                    change found to true
-            when nothing
-                skip
+    for each stored item in Item
+        if (lowercase with text item.name) is (lowercase with text name)
+            change item.stock to item.stock + amount
+            change found to true
     if not found
         fail with "There is no item called {name}."
-    replace all Item with items
     give "{name} now has {amount} more in stock"
+
+// Removes every item that has run out.
+function clear_out
+    gives integer
+    can fail
+    let changeable removed be 0
+    for each stored item in Item
+        if item.stock is 0
+            forget item
+            change removed to removed + 1
+    give removed
 
 screen Stock
     title "Stock"
@@ -104,14 +108,24 @@ chat Stockroom
         show running_low with below 5 as StatCard
             label "Running low"
 
-    when user wants to restock cables
-        example "Order 20 more cables"
-        explain "I'll add 20 to the stock of Cable."
-        confirm "Add 20 Cable to stock?"
-        do run restock with name "Cable", amount 20
+    // The chat asks for what it needs. An agent using this as a tool passes the values directly.
+    when user wants to restock an item
+        example "Restock an item"
+        ask item (string) "Which item?"
+        ask amount (integer) "How many should I add?"
+        explain "I'll add {amount} to the stock of {item}."
+        confirm "Add {amount} {item} to stock?"
+        do run restock with name item, amount amount
         show Item as table
             columns name, stock
-            filter to name is "Cable"
+            sort by name ascending
+        undo within 10 minutes
+
+    when user wants to remove items that are out of stock
+        example "Remove items that are out of stock"
+        explain "I'll remove every item with no stock left."
+        confirm "Remove them?"
+        do run clear_out
         undo within 10 minutes
 
 function main

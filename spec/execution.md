@@ -41,7 +41,7 @@ A file that begins with `#!/usr/bin/env clear` and is executable runs itself.
 | `component StatCard` | `fn render_stat_card(label: &str, value: &str) -> String` |
 | `confirm "Pause Globex?"` | `if !confirmed { ...; return out; }` before any change |
 
-**Agent tier.** English the compiler cannot yet turn into Rust is not guessed at. The steps of a `flow`, the lines of a `rule`, and the method of a `skill` are listed in the build output and written into the agent definitions as instructions. The agent carries them out using the compiled tools, which still enforce the data rules.
+**Agent tier.** English the compiler cannot yet turn into Rust is not guessed at. The lines of a `flow` that do not start with `run`, the lines of a `rule`, and the method of a `skill` are listed in the build output and written into the agent definitions as instructions. The agent carries them out using the compiled tools, which still enforce the data rules.
 
 ### MCP tools
 

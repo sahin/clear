@@ -1,0 +1,57 @@
+#!/usr/bin/env clear
+// A program split across two files, with a flow that runs functions.
+//   clear run examples/shop.clear
+// After building, the flow runs with:   build/shop/target/release/shop flow NightlyClose
+
+product Shop
+    name "Shop"
+    version "0.3"
+    description "Sales totals, with helpers from another file and a nightly flow"
+
+use "lib/money.clear"
+
+data Sale
+    field item
+        type string
+        required true
+    field amount
+        type float
+        min 0
+
+    row item "Desk", amount 300
+    row item "Lamp", amount 45
+    row item "Pen", amount 2
+
+function total_sales
+    gives float
+    let changeable total be 0.0
+    for each sale in all Sale
+        change total to total + (with_tax with amount sale.amount, rate 0.2)
+    give total
+
+// Removes small sales from the stored rows and says how many went.
+function archive_small_sales
+    gives integer
+    can fail
+    let changeable removed be 0
+    for each stored sale in Sale
+        if sale.amount < 10
+            forget sale
+            change removed to removed + 1
+    give removed
+
+// Lines that start with "run" are compiled. The rest is left for an agent.
+flow NightlyClose
+    trigger schedule every day at 23:00
+    step totals
+        run total_sales
+    step tidy
+        run archive_small_sales
+        email the summary to the owner
+
+function main
+    let total be total_sales
+    say "Total with tax: {total}"
+    for each sale in all Sale
+        say "{sale.item} is a " + (text of (size_of with amount sale.amount)) + " sale"
+    say "Day one was " + (date_text with seconds 0)

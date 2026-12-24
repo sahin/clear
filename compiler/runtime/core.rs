@@ -393,3 +393,24 @@ pub fn b_sleep(seconds: f64) {
         std::thread::sleep(std::time::Duration::from_secs_f64(seconds));
     }
 }
+
+/// Seconds since the start of 1970 as a date and time in UTC, such as 2026-12-24 18:30:05.
+pub fn b_date_text(seconds: i64) -> String {
+    let days = seconds.div_euclid(86_400);
+    let rest = seconds.rem_euclid(86_400);
+    // Days to a calendar date, by Howard Hinnant's civil-from-days method.
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + i64::from(month <= 2);
+    format!("{year:04}-{month:02}-{day:02} {:02}:{:02}:{:02}", rest / 3600, rest % 3600 / 60, rest % 60)
+}
+
+pub fn b_to_json(value: Value) -> String {
+    value.to_string()
+}

@@ -161,8 +161,11 @@ pub struct Screen {
 
 #[derive(Clone, Debug)]
 pub enum Step {
-    Explain(String),
-    Confirm(String),
+    /// The text as written, and as an expression when it has {placeholders}.
+    Explain(String, Option<crate::lang::Expr>),
+    Confirm(String, Option<crate::lang::Expr>),
+    /// `ask amount (integer) "How many?"`: a value the user supplies.
+    Ask { name: String, ty: crate::lang::Ty, prompt: String },
     DoSet { data: String, field: String, value: Lit, cond: Cond },
     DoOther(String),
     /// `do run <function> with ...`
@@ -198,6 +201,15 @@ pub struct Agent {
 }
 
 /// A block the compiler does not turn into Rust. Its English is handed to the agent definitions.
+/// A flow with at least one `run <function>` line. Those lines are compiled; the others go to the agent.
+#[derive(Clone, Debug)]
+pub struct Flow {
+    pub name: String,
+    pub trigger: String,
+    /// Each line is a call to run, or English left to the agent.
+    pub lines: Vec<(String, Option<crate::lang::Expr>)>,
+}
+
 #[derive(Clone, Debug)]
 pub struct Prose {
     pub keyword: String,
@@ -218,6 +230,7 @@ pub struct Model {
     pub agents: Vec<Agent>,
     pub prose: Vec<Prose>,
     pub render: Vec<String>,
+    pub flows: Vec<Flow>,
     pub labels: crate::lang::Labels,
     pub functions: Vec<crate::lang::Function>,
     pub choices: Vec<crate::lang::Choice>,
@@ -488,7 +501,7 @@ fn component_block(name: &str, node: &Node, vocab: &Vocab, diags: &mut Vec<Diag>
     c
 }
 
-fn show(node: &Node, m: &Model, diags: &mut Vec<Diag>) -> Option<Show> {
+fn show(node: &Node, m: &Model, locals: &[(String, crate::lang::Ty)], diags: &mut Vec<Diag>) -> Option<Show> {
     let body = node.text.strip_prefix("show ")?;
     let Some((expr_text, view_text)) = body.rsplit_once(" as ") else {
         err(diags, node.line, "A show line reads: show <what> as <view>.");
@@ -510,7 +523,7 @@ fn show(node: &Node, m: &Model, diags: &mut Vec<Diag>) -> Option<Show> {
         (Some(text), _) => Expr::Literal(text),
         (_, [name, ..]) if m.functions.iter().any(|f| f.name == *name) => {
             let mut call = crate::lang::expression(expr_text, node.line, &m.labels, diags);
-            crate::types::check_standalone(m, &mut call, diags);
+            crate::types::check_standalone(m, &mut call, locals, diags);
             for f in crate::types::called(m, &call) {
                 if f.can_fail {
                     err(diags, node.line, format!("\"{}\" can fail, so it cannot be shown directly. Show a function that cannot fail.", f.name));
@@ -682,13 +695,13 @@ fn screen_block(name: &str, node: &Node, m: &Model, diags: &mut Vec<Diag>) -> Sc
             s.filters.push(f);
         } else if head == "section" {
             for c in &n.children {
-                s.shows.extend(show(c, m, diags));
+                s.shows.extend(show(c, m, &[], diags));
                 if !c.text.starts_with("show ") {
                     err(diags, c.line, "A dashboard section contains show lines.");
                 }
             }
         } else if head == "show" {
-            s.shows.extend(show(n, m, diags));
+            s.shows.extend(show(n, m, &[], diags));
         } else if head != "refresh" {
             err(diags, n.line, format!("\"{}\" is not compiled in a screen yet. Compiled: title, layout dashboard, filter, section, show.", n.text));
         }
@@ -699,6 +712,7 @@ fn screen_block(name: &str, node: &Node, m: &Model, diags: &mut Vec<Diag>) -> Sc
 fn intent(title: &str, node: &Node, m: &Model, diags: &mut Vec<Diag>) -> Intent {
     let mut i = Intent { title: title.to_string(), examples: Vec::new(), steps: Vec::new() };
     let (mut explained, mut confirmed) = (false, false);
+    let mut locals: Vec<(String, crate::lang::Ty)> = Vec::new();
     for n in &node.children {
         let (head, rest) = words(&n.text);
         match head {
@@ -708,15 +722,18 @@ fn intent(title: &str, node: &Node, m: &Model, diags: &mut Vec<Diag>) -> Intent 
                     err(diags, n.line, format!("{head} takes text in double quotes."));
                     continue;
                 };
-                if text.contains('{') {
-                    err(diags, n.line, "Placeholders such as {customer.name} are not compiled yet. Write the text out.");
-                }
+                // {name} in the text is filled in from what the user was asked.
+                let filled = text.contains('{').then(|| {
+                    let mut e = crate::lang::text_expr(&text, n.line, &m.labels, diags);
+                    crate::types::check_standalone(m, &mut e, &locals, diags);
+                    e
+                });
                 if head == "explain" {
                     explained = true;
-                    i.steps.push(Step::Explain(text));
+                    i.steps.push(Step::Explain(text, filled));
                 } else {
                     confirmed = true;
-                    i.steps.push(Step::Confirm(text));
+                    i.steps.push(Step::Confirm(text, filled));
                 }
             }
             "do" => {
@@ -749,7 +766,7 @@ fn intent(title: &str, node: &Node, m: &Model, diags: &mut Vec<Diag>) -> Intent 
                     }
                 } else if let Some(call_text) = rest.strip_prefix("run ").filter(|t| m.functions.iter().any(|f| t.split_whitespace().next() == Some(f.name.as_str()))) {
                     let mut call = crate::lang::expression(call_text, n.line, &m.labels, diags);
-                    crate::types::check_standalone(m, &mut call, diags);
+                    crate::types::check_standalone(m, &mut call, &locals, diags);
                     // The contract reaches into functions: one that changes stored data needs a yes first.
                     if !confirmed && crate::types::called(m, &call).iter().any(|f| f.changes_store) {
                         err(diags, n.line, "This function changes stored data, so the step needs a confirm step before it.");
@@ -759,7 +776,7 @@ fn intent(title: &str, node: &Node, m: &Model, diags: &mut Vec<Diag>) -> Intent 
                     i.steps.push(Step::DoOther(rest.to_string()));
                 }
             }
-            "show" => i.steps.extend(show(n, m, diags).map(Step::Show)),
+            "show" => i.steps.extend(show(n, m, &locals, diags).map(Step::Show)),
             "generate" => {
                 if !explained {
                     err(diags, n.line, "\"generate view\" needs an explain step before it.");
@@ -767,7 +784,34 @@ fn intent(title: &str, node: &Node, m: &Model, diags: &mut Vec<Diag>) -> Intent 
                 i.steps.push(Step::Generate(n.children.iter().map(|c| c.text.clone()).collect()));
             }
             "undo" => i.steps.push(Step::Undo(rest.trim_start_matches("within ").to_string())),
-            "ask" | "suggest" => err(diags, n.line, format!("\"{head}\" is in the spec but not compiled yet.")),
+            "ask" => {
+                // ask amount (integer) "How many should I add?"
+                let parsed = rest.split_once('(').and_then(|(name, after)| {
+                    let (ty, prompt) = after.split_once(')')?;
+                    let ty = match ty.trim() {
+                        "string" => crate::lang::Ty::Str,
+                        "integer" => crate::lang::Ty::Int,
+                        "float" => crate::lang::Ty::Float,
+                        "boolean" => crate::lang::Ty::Bool,
+                        _ => return None,
+                    };
+                    Some((name.trim().to_string(), ty, unquote(prompt)?))
+                });
+                match parsed {
+                    Some((name, _, _)) if name.is_empty() || name.contains(' ') || locals.iter().any(|(l, _)| *l == name) || m.functions.iter().any(|f| f.name == name) => {
+                        err(diags, n.line, format!("\"{name}\" cannot be used as the name here. Use one new word."));
+                    }
+                    Some((name, ty, prompt)) => {
+                        if explained {
+                            err(diags, n.line, "Ask before you explain, so the explanation can say exactly what will happen.");
+                        }
+                        locals.push((name.clone(), ty.clone()));
+                        i.steps.push(Step::Ask { name, ty, prompt });
+                    }
+                    None => err(diags, n.line, "An ask step reads: ask amount (integer) \"How many should I add?\". The type is string, integer, float or boolean."),
+                }
+            }
+            "suggest" => err(diags, n.line, "\"suggest\" is in the spec but not compiled yet."),
             _ => err(diags, n.line, format!("\"{head}\" is not a chat step. Steps: example, explain, confirm, do, show, generate view, undo.")),
         }
     }
@@ -898,6 +942,25 @@ pub fn build(nodes: &[Node], diags: &mut Vec<Diag>) -> Model {
                 }
             }
             "flow" | "rule" | "skill" | "api" | "event" | "config" | "example" => {
+                if *kw == "flow" {
+                    let mut flow = Flow { name: name.to_string(), trigger: String::new(), lines: Vec::new() };
+                    for step in &node.children {
+                        if let Some(t) = step.text.strip_prefix("trigger ") {
+                            flow.trigger = t.to_string();
+                        }
+                        for line in &step.children {
+                            let call = line.text.strip_prefix("run ").filter(|t| m.functions.iter().any(|f| t.split_whitespace().next() == Some(f.name.as_str()))).map(|t| {
+                                let mut e = crate::lang::expression(t, line.line, &m.labels, diags);
+                                crate::types::check_standalone(&m, &mut e, &[], diags);
+                                e
+                            });
+                            flow.lines.push((line.text.clone(), call));
+                        }
+                    }
+                    if flow.lines.iter().any(|(_, c)| c.is_some()) {
+                        m.flows.push(flow);
+                    }
+                }
                 let mut text = String::new();
                 for n in &node.children {
                     outline(n, 0, &mut text);
