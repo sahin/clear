@@ -8,6 +8,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- Functions read and change stored data: `all <Data>`, `keep`, `replace all`
+- Dashboards show what a function gives; chats run functions with `do run`, under the explain-then-act contract
+- Built-in functions for text, sorting, numbers, files, arguments, input and time
+- `clear run file.clear -- arguments` passes arguments to the program
+- Examples `inventory.clear` and `wordcount.clear`
+- CI workflow that runs the compiler's tests
+
 - Core language, draft for v0.3 (`spec/core.md`): `function` and `choice` keywords, typed values, `maybe`, failure handling with `try`, `otherwise` and `attempt`, exhaustive `match`, tasks and channels, and the `anything` type. Compiled to Rust
 - Functions with plain inputs are exposed as MCP tools
 - Examples `shapes.clear` and `workers.clear`

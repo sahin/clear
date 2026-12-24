@@ -196,6 +196,7 @@ impl<'a> Emitter<'a> {
             }
             Kind::Wait(task) => format!("{}.wait()", self.expr(task)),
             Kind::Receive(ch) => format!("{}.receive()", self.expr(ch)),
+            Kind::All(data) => format!("store.{}.clone()", crate::gen::snake(data)),
         }
     }
 
@@ -212,7 +213,13 @@ impl<'a> Emitter<'a> {
         let find = |label: &str| args.iter().find(|(l, _)| l == label).map(|(_, v)| v);
         if let Some(sig) = self.sym.functions.get(name) {
             // A local variable with a function's name is refused by the checker, so this is a call.
-            let passed: Vec<String> = sig.params.iter().map(|(p, _)| find(p).map(|v| self.expr(v)).unwrap_or_default()).collect();
+            let mut passed: Vec<String> = sig.params.iter().map(|(p, _)| find(p).map(|v| self.expr(v)).unwrap_or_default()).collect();
+            if sig.builtin {
+                return format!("core::b_{name}({})", passed.join(", "));
+            }
+            if sig.uses_store {
+                passed.insert(0, "store".to_string());
+            }
             return format!("{}({})", func(name), passed.join(", "));
         }
         if let Some(choice) = self.sym.variants.get(name) {
@@ -349,6 +356,21 @@ impl<'a> Emitter<'a> {
             StmtKind::Fail(value) => self.line(pad, &format!("return Err({});", self.expr(value))),
             StmtKind::Send { value, channel } => self.line(pad, &format!("{}.send({});", self.expr(channel), self.expr(value))),
             StmtKind::Close(channel) => self.line(pad, &format!("{}.close();", self.expr(channel))),
+            // A record is checked against its data block on the way in, exactly as a row from outside is.
+            StmtKind::Keep(value) => {
+                if let Ty::Record(r) = &value.ty {
+                    self.line(pad, &format!("store.{}.push({r}::from_json(&{}.to_json())?);", crate::gen::snake(r), self.expr(value)));
+                }
+            }
+            StmtKind::ReplaceAll { data, value } => {
+                self.line(pad, "{");
+                self.line(pad + 1, &format!("let rows = {};", self.expr(value)));
+                self.line(pad + 1, "for row in &rows {");
+                self.line(pad + 2, &format!("{data}::from_json(&row.to_json())?;"));
+                self.line(pad + 1, "}");
+                self.line(pad + 1, &format!("store.{} = rows;", crate::gen::snake(data)));
+                self.line(pad, "}");
+            }
             StmtKind::Attempt { body, handler } => {
                 // The attempt is a small function of its own: a failure inside it ends it, and only it.
                 self.line(pad, "match (|| -> Result<(), String> {");
@@ -396,7 +418,10 @@ pub fn rust(model: &Model, sym: &Symbols, functions: &[Function], choices: &[Cho
         let _ = writeln!(o, "impl core::Show for {0} {{\n    fn show(&self) -> String {{\n        self.to_json().to_string()\n    }}\n}}\n\nimpl core::ToAny for {0} {{\n    fn to_any(&self) -> Value {{\n        self.to_json()\n    }}\n}}\n", d.name);
     }
     for f in functions {
-        let params: Vec<String> = f.params.iter().map(|(n, t)| format!("mut {}: {}", var(n), rust_type(t))).collect();
+        let mut params: Vec<String> = f.params.iter().map(|(n, t)| format!("mut {}: {}", var(n), rust_type(t))).collect();
+        if f.uses_store {
+            params.insert(0, "store: &mut Store".to_string());
+        }
         let _ = writeln!(o, "pub fn {}({}) -> {} {{", func(&f.name), params.join(", "), result_type(&f.gives, f.can_fail));
         let mut e = Emitter { sym, model, fails: f.can_fail, out: String::new() };
         e.block(&f.body, 1);
@@ -413,10 +438,26 @@ pub fn rust(model: &Model, sym: &Symbols, functions: &[Function], choices: &[Cho
     let _ = writeln!(o, "pub const HAS_MAIN: bool = {};\n", functions.iter().any(|f| f.name == "main"));
     o.push_str("pub fn clear_main() -> Option<i32> {\n");
     match functions.iter().find(|f| f.name == "main") {
-        Some(f) if f.can_fail => o.push_str("    match f_main() {\n        Ok(()) => Some(0),\n        Err(problem) => {\n            eprintln!(\"Failed: {problem}\");\n            Some(1)\n        }\n    }\n"),
-        Some(_) => o.push_str("    f_main();\n    Some(0)\n"),
+        Some(f) => {
+            // A main that touches stored data opens it first and saves what it changed.
+            if f.uses_store {
+                o.push_str("    let mut app = runtime::App::open();\n");
+            }
+            let call = if f.uses_store { "f_main(&mut app.store)" } else { "f_main()" };
+            let save = if f.changes_store { "app.save();\n            " } else { "" };
+            if f.can_fail {
+                let _ = writeln!(o, "    match {call} {{\n        Ok(()) => {{\n            {save}Some(0)\n        }}\n        Err(problem) => {{\n            eprintln!(\"Failed: {{problem}}\");\n            Some(1)\n        }}\n    }}");
+            } else {
+                let _ = writeln!(o, "    {call};\n    {}Some(0)", save.trim_end().to_string() + if save.is_empty() { "" } else { "\n    " });
+            }
+        }
         None => o.push_str("    None\n"),
     }
     o.push_str("}\n\n");
     o
+}
+
+/// One checked expression as Rust, for use outside a function body. `store` must be in scope there.
+pub fn expression(model: &Model, sym: &Symbols, e: &Expr) -> String {
+    Emitter { sym, model, fails: false, out: String::new() }.expr(e)
 }

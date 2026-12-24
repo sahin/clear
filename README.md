@@ -49,11 +49,11 @@ Clear is early. The specification is a draft, and a first compiler exists: it tu
 | Artifact | Status |
 |----------|--------|
 | Language spec | Draft (see `spec/`) |
-| Examples | 12 use cases (see `examples/`) |
+| Examples | 14 use cases (see `examples/`) |
 | Interface layer | Draft for v0.2 (see `spec/interface.md`) |
 | Website | Live at [sahin.io/clear](https://sahin.io/clear). Rebuilt version in `website/`, not yet deployed |
 | Compiler (`compiler/`) | Works for `function`, `choice`, `data`, `component`, dashboard `screen`, `chat` |
-| Core language | Draft for v0.3 (see `spec/core.md`). No modules or standard library yet |
+| Core language | Draft for v0.3 (see `spec/core.md`). No modules; a small set of built-in functions |
 | Compiled app | Web interface and MCP server in one binary |
 | `flow`, `rule`, `skill` | Not compiled. Handed to the generated agent as instructions |
 | `api`, `event`, `config`, `example` as tests | Planned |
@@ -115,10 +115,14 @@ function main
 | Safe background work | `start`, `wait for`, channels. Tasks share nothing |
 | No ownership rules to learn | Values are never shared, so there are no lifetimes |
 | Dynamic data | `anything` |
+| One language for logic and product | Functions read and change stored data, dashboards show what they work out, and chats run them |
+| The basics built in | Text, sorting, files, arguments, time |
 
 ```sh
 clear run examples/shapes.clear
 clear run examples/workers.clear
+clear run examples/inventory.clear
+clear run examples/wordcount.clear -- README.md
 ```
 
 ## Quick Look
@@ -202,6 +206,8 @@ chat Accounts
 See the [`examples/`](examples/) directory for complete use cases:
 
 - [Whole Product: dashboard, chat, agent](examples/crm.clear) (v0.2 draft, runnable)
+- [Stock Room: functions, stored data, dashboard, chat](examples/inventory.clear) (v0.3 draft, runnable)
+- [Word Count: files and built-in functions](examples/wordcount.clear) (v0.3 draft, runnable)
 - [Shapes: functions, choices, failure](examples/shapes.clear) (v0.3 draft, runnable)
 - [Workers: tasks, channels, anything](examples/workers.clear) (v0.3 draft, runnable)
 - [Dashboard with Filters](examples/dashboard.clear) (v0.2 draft)

@@ -342,9 +342,107 @@ change draft.status to "paid"
 
 Fields that are not required, or that have a default, may be left out. An enum field takes one of its options, written out, and the compiler checks the spelling.
 
+## Stored data
+
+A function can read and change the rows a product stores.
+
+```clear
+function stock_value
+    gives float
+    let changeable total be 0.0
+    for each item in all Item
+        change total to total + (item.stock as float) * item.price
+    give total
+```
+
+| Written | Meaning |
+|---------|---------|
+| `all Item` | A copy of every stored `Item`, as a list |
+| `keep record` | Adds one record |
+| `replace all Item with list` | Replaces every stored `Item` with the list |
+
+`keep` and `replace all` check each record against its data block: `required`, `min`, `max`, and enum options. A record that does not fit makes them fail, so they are written in a function that `can fail`, or inside an `attempt`.
+
+To change one row, read the rows, change the copy, and write them back:
+
+```clear
+function restock
+    takes name (string), amount (integer)
+    can fail
+    let changeable items be all Item
+    for each position from 0 to (length of items) - 1
+        match items at position
+            when value
+                if value.name is name
+                    let changeable updated be value
+                    change updated.stock to value.stock + amount
+                    change items at position to updated
+            when nothing
+                skip
+    replace all Item with items
+```
+
+A program whose `main` changes stored data saves it when `main` ends without failing. A function started as a background task cannot use stored data yet.
+
+## Functions in chats and screens
+
+A dashboard can show what a function works out. The function must not fail and must not change stored data, and it gives a string, an integer or a float.
+
+```clear
+screen Stock
+    layout dashboard 2 columns
+    show stock_value as StatCard
+        label "Value of stock"
+        format currency
+    show running_low with below 5 as StatCard
+        label "Running low"
+```
+
+A chat can run a function as a step.
+
+```clear
+when user wants to restock cables
+    example "Order 20 more cables"
+    explain "I'll add 20 to the stock of Cable."
+    confirm "Add 20 Cable to stock?"
+    do run restock with name "Cable", amount 20
+```
+
+The explain-then-act contract reaches into the function. If it changes stored data, directly or through a function it calls, the step needs a `confirm` before it, and a file without one does not compile. If the function fails, the chat reports the reason and stops the intent.
+
+## Built-in functions
+
+These are called like any other function.
+
+| Function | Takes | Gives |
+|----------|-------|-------|
+| `uppercase`, `lowercase`, `trim` | `text` | `string` |
+| `split` | `text`, `by` | `list of string` |
+| `join` | `items`, `separator` | `string` |
+| `replace_text` | `text`, `find`, `put` | `string` |
+| `starts_with` | `text`, `prefix` | `boolean` |
+| `ends_with` | `text`, `suffix` | `boolean` |
+| `sort_strings`, `sort_integers` | `items` | The list, sorted |
+| `round`, `floor` | `number` | `integer` |
+| `square_root`, `absolute` | `number` | `float` |
+| `read_file` | `path` | `string`. Can fail |
+| `write_file` | `path`, `text` | Nothing. Can fail |
+| `arguments` | | `list of string`: what was typed after `--` |
+| `ask` | `prompt` | `maybe string`: one line typed by the user |
+| `now` | | `integer`: seconds since the start of 1970 |
+| `sleep` | `seconds` | Nothing |
+
+```clear
+let words be split with text "a, b, c", by ", "
+let shout be uppercase with text (join with items words, separator " ")
+let saved be try read_file with path "notes.txt"
+```
+
+Their names cannot be used for your own functions.
+
 ## Functions as tools
 
-A function that takes only strings, numbers and booleans is exposed as an MCP tool named `run_<function>` when the app runs with `mcp`. An agent can call it directly.
+A function that takes only strings, numbers and booleans is exposed as an MCP tool named `run_<function>` when the app runs with `mcp`. An agent can call it directly. A tool whose function changes stored data says so in its description, and saves after it runs. Unlike a chat step, the tool itself does not ask first: that is left to the agent and to the person approving its tool calls.
 
 ## How it compiles
 
@@ -365,9 +463,11 @@ Every mistake is reported against the `.clear` file, in English, before any Rust
 
 ## Not built yet
 
-- Functions cannot read or change the product's stored data, and `chat`, `flow` and `screen` blocks cannot call functions.
+- `flow` blocks cannot call functions, and a chat cannot pass what the user said into a function: arguments are written in the file.
+- There is no way to change or remove one stored row directly. Read the rows, change the copy, and replace them.
+- A background task cannot use stored data.
 - No closures, no generic functions, no methods, no interfaces.
 - No modules or imports. A program is one file.
-- No standard library beyond what is on this page: no files, network, time or text functions.
+- The built-in functions are a start, not a standard library: no network, no dates, no JSON writing, and sorting only for strings and integers.
 - `task of T` cannot name a task that can fail. Wait for such a task where you start it.
 - Copies are not optimised, and tasks are threads.

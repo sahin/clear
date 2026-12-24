@@ -10,6 +10,9 @@ pub struct Sig {
     pub params: Vec<(String, Ty)>,
     pub gives: Ty,
     pub can_fail: bool,
+    pub uses_store: bool,
+    /// Built into Clear and implemented in the runtime.
+    pub builtin: bool,
 }
 
 pub struct Symbols<'a> {
@@ -327,6 +330,10 @@ impl<'a, 'b> Checker<'a, 'b> {
                     self.err(line, "\"start\" runs a function in the background. Write: start <function> with ...");
                     self.expr(call, None, true);
                     Ty::Unknown
+                } else if matches!(&call.kind, Kind::Name(n, _) if self.sym.functions[n].uses_store) {
+                    self.err(line, "A background task cannot use stored data yet. Read the data first and pass it in.");
+                    self.expr(call, None, true);
+                    Ty::Unknown
                 } else {
                     let fails = self.fallible(call);
                     let t = self.expr(call, None, true);
@@ -346,6 +353,15 @@ impl<'a, 'b> Checker<'a, 'b> {
                     Ty::Unknown
                 }
             },
+            Kind::All(data) => {
+                if self.sym.model.data(data).is_none() {
+                    let names: Vec<String> = self.sym.model.data.iter().map(|d| d.name.clone()).collect();
+                    self.err(line, format!("No data block named {data}.{}", nearest(data, &names)));
+                    Ty::Unknown
+                } else {
+                    Ty::List(Box::new(Ty::Record(data.clone())))
+                }
+            }
             Kind::Receive(ch) => match self.expr(ch, None, false) {
                 Ty::Channel(t) => Ty::Maybe(t),
                 Ty::Unknown => Ty::Unknown,
@@ -742,6 +758,27 @@ impl<'a, 'b> Checker<'a, 'b> {
                     self.err(line, format!("\"send ... to\" needs a channel, and this is {}.", other.name()));
                 }
             },
+            StmtKind::Keep(value) => {
+                if !self.can_fail && self.in_attempt == 0 {
+                    self.err(line, "\"keep\" checks the record against its data block and fails if it does not fit. Mark this function \"can fail\", or put this in an \"attempt\".");
+                }
+                let t = self.expr(value, None, false);
+                if !matches!(t, Ty::Record(_) | Ty::Unknown) {
+                    self.err(line, format!("\"keep\" stores a record of a data block, and this is {}.", t.name()));
+                }
+            }
+            StmtKind::ReplaceAll { data, value } => {
+                if !self.can_fail && self.in_attempt == 0 {
+                    self.err(line, "\"replace all\" checks every record and fails if one does not fit. Mark this function \"can fail\", or put this in an \"attempt\".");
+                }
+                if self.sym.model.data(data).is_none() {
+                    self.err(line, format!("No data block named {data}."));
+                    self.expr(value, None, false);
+                } else {
+                    let want = Ty::List(Box::new(Ty::Record(data.clone())));
+                    self.want(value, &want, "The new rows");
+                }
+            }
             StmtKind::Close(channel) => {
                 let t = self.expr(channel, None, false);
                 if !matches!(t, Ty::Channel(_) | Ty::Unknown) {
@@ -792,6 +829,10 @@ fn always_ends(stmts: &[Stmt]) -> bool {
 
 pub fn symbols<'a>(model: &'a Model, functions: &[Function], choices: &[Choice], diags: &mut Vec<Diag>) -> Symbols<'a> {
     let mut sym = Symbols { model, functions: HashMap::new(), choices: HashMap::new(), variants: HashMap::new() };
+    for (name, params, gives, can_fail) in builtins() {
+        let params = params.into_iter().map(|(n, t)| (n.to_string(), t)).collect();
+        sym.functions.insert(name.to_string(), Sig { params, gives, can_fail, uses_store: false, builtin: true });
+    }
     for c in choices {
         if model.data(&c.name).is_some() || sym.choices.contains_key(&c.name) {
             err(diags, c.line, format!("\"{}\" is defined more than once.", c.name));
@@ -818,7 +859,12 @@ pub fn symbols<'a>(model: &'a Model, functions: &[Function], choices: &[Choice],
         if sym.variants.contains_key(&f.name) || model.data(&f.name).is_some() {
             err(diags, f.line, format!("\"{}\" is already the name of something else.", f.name));
         }
-        if sym.functions.insert(f.name.clone(), Sig { params: f.params.clone(), gives: f.gives.clone(), can_fail: f.can_fail }).is_some() {
+        if sym.functions.get(&f.name).is_some_and(|s| s.builtin) {
+            err(diags, f.line, format!("\"{}\" is built into Clear. Pick another name.", f.name));
+            continue;
+        }
+        let sig = Sig { params: f.params.clone(), gives: f.gives.clone(), can_fail: f.can_fail, uses_store: f.uses_store, builtin: false };
+        if sym.functions.insert(f.name.clone(), sig).is_some() {
             err(diags, f.line, format!("Function \"{}\" is defined more than once.", f.name));
         }
     }
@@ -847,6 +893,7 @@ pub fn check(model: &Model, functions: &mut [Function], choices: &mut [Choice], 
     }
     choices.clone_from_slice(&resolved_choices);
     functions.clone_from_slice(&resolved_functions);
+    crate::lang::effects(functions);
 
     let sym = symbols(model, functions, choices, diags);
     for f in functions.iter_mut() {
@@ -862,4 +909,50 @@ pub fn check(model: &Model, functions: &mut [Function], choices: &mut [Choice], 
             err(diags, f.line, "Function \"main\" is where a program starts. It takes nothing and gives nothing.");
         }
     }
+}
+
+/// The functions every Clear program has. Each is implemented as `b_<name>` in runtime/core.rs.
+pub fn builtins() -> Vec<(&'static str, Vec<(&'static str, Ty)>, Ty, bool)> {
+    let strings = || Ty::List(Box::new(Ty::Str));
+    vec![
+        ("uppercase", vec![("text", Ty::Str)], Ty::Str, false),
+        ("lowercase", vec![("text", Ty::Str)], Ty::Str, false),
+        ("trim", vec![("text", Ty::Str)], Ty::Str, false),
+        ("split", vec![("text", Ty::Str), ("by", Ty::Str)], strings(), false),
+        ("join", vec![("items", strings()), ("separator", Ty::Str)], Ty::Str, false),
+        ("replace_text", vec![("text", Ty::Str), ("find", Ty::Str), ("put", Ty::Str)], Ty::Str, false),
+        ("starts_with", vec![("text", Ty::Str), ("prefix", Ty::Str)], Ty::Bool, false),
+        ("ends_with", vec![("text", Ty::Str), ("suffix", Ty::Str)], Ty::Bool, false),
+        ("sort_strings", vec![("items", strings())], strings(), false),
+        ("sort_integers", vec![("items", Ty::List(Box::new(Ty::Int)))], Ty::List(Box::new(Ty::Int)), false),
+        ("round", vec![("number", Ty::Float)], Ty::Int, false),
+        ("floor", vec![("number", Ty::Float)], Ty::Int, false),
+        ("square_root", vec![("number", Ty::Float)], Ty::Float, false),
+        ("absolute", vec![("number", Ty::Float)], Ty::Float, false),
+        ("read_file", vec![("path", Ty::Str)], Ty::Str, true),
+        ("write_file", vec![("path", Ty::Str), ("text", Ty::Str)], Ty::Nothing, true),
+        ("arguments", vec![], strings(), false),
+        ("ask", vec![("prompt", Ty::Str)], Ty::Maybe(Box::new(Ty::Str)), false),
+        ("now", vec![], Ty::Int, false),
+        ("sleep", vec![("seconds", Ty::Float)], Ty::Nothing, false),
+    ]
+}
+
+/// Checks one expression that stands outside any function: a chat's `do run` or a screen's `show`.
+/// A failure of the call is handled by the caller, so it is not reported here.
+pub fn check_standalone(model: &Model, e: &mut Expr, diags: &mut Vec<Diag>) -> Ty {
+    let sym = symbols(model, &model.functions, &model.choices, &mut Vec::new());
+    let mut c = Checker { sym: &sym, diags, scopes: vec![HashMap::new()], gives: Ty::Nothing, can_fail: true, in_loop: 0, in_attempt: 0 };
+    c.expr(e, None, true)
+}
+
+/// The user functions an expression calls, directly or inside its arguments.
+pub fn called<'a>(model: &'a Model, e: &Expr) -> Vec<&'a Function> {
+    let mut out = Vec::new();
+    crate::lang::each_expr(e, &mut |x| {
+        if let Kind::Name(n, _) = &x.kind {
+            out.extend(model.functions.iter().find(|f| f.name == *n));
+        }
+    });
+    out
 }

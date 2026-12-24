@@ -270,3 +270,126 @@ impl<T> Channel<T> {
         ready.notify_all();
     }
 }
+
+impl ToAny for () {
+    fn to_any(&self) -> Value {
+        Value::Null
+    }
+}
+
+// ---------- Built-in functions ----------
+
+pub fn b_uppercase(text: String) -> String {
+    text.to_uppercase()
+}
+
+pub fn b_lowercase(text: String) -> String {
+    text.to_lowercase()
+}
+
+pub fn b_trim(text: String) -> String {
+    text.trim().to_string()
+}
+
+/// Splitting by empty text gives the characters.
+pub fn b_split(text: String, by: String) -> Vec<String> {
+    if by.is_empty() {
+        return text.chars().map(String::from).collect();
+    }
+    text.split(by.as_str()).map(String::from).collect()
+}
+
+pub fn b_join(items: Vec<String>, separator: String) -> String {
+    items.join(&separator)
+}
+
+pub fn b_replace_text(text: String, find: String, put: String) -> String {
+    if find.is_empty() {
+        return text;
+    }
+    text.replace(&find, &put)
+}
+
+pub fn b_starts_with(text: String, prefix: String) -> bool {
+    text.starts_with(&prefix)
+}
+
+pub fn b_ends_with(text: String, suffix: String) -> bool {
+    text.ends_with(&suffix)
+}
+
+pub fn b_sort_strings(mut items: Vec<String>) -> Vec<String> {
+    items.sort();
+    items
+}
+
+pub fn b_sort_integers(mut items: Vec<i64>) -> Vec<i64> {
+    items.sort();
+    items
+}
+
+fn whole(number: f64, what: &str) -> i64 {
+    if !number.is_finite() || number.abs() > 9.0e18 {
+        stop(&format!("Cannot {what} {number} to a whole number."));
+    }
+    number as i64
+}
+
+pub fn b_round(number: f64) -> i64 {
+    whole(number.round(), "round")
+}
+
+pub fn b_floor(number: f64) -> i64 {
+    whole(number.floor(), "round")
+}
+
+pub fn b_square_root(number: f64) -> f64 {
+    if number < 0.0 {
+        stop("Cannot take the square root of a negative number.");
+    }
+    number.sqrt()
+}
+
+pub fn b_absolute(number: f64) -> f64 {
+    number.abs()
+}
+
+pub fn b_read_file(path: String) -> Result<String, String> {
+    std::fs::read_to_string(&path).map_err(|e| format!("Cannot read {path}: {e}"))
+}
+
+pub fn b_write_file(path: String, text: String) -> Result<(), String> {
+    std::fs::write(&path, text).map_err(|e| format!("Cannot write {path}: {e}"))
+}
+
+/// What was typed after the program's name, without the "run" that starts it.
+pub fn b_arguments() -> Vec<String> {
+    let mut args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().is_some_and(|a| a == "run") {
+        args.remove(0);
+    }
+    args
+}
+
+/// Shows a prompt and reads one line. Gives nothing when there is no more input.
+pub fn b_ask(prompt: String) -> Option<String> {
+    use std::io::Write;
+    print!("{prompt}");
+    let _ = std::io::stdout().flush();
+    let mut line = String::new();
+    match std::io::stdin().read_line(&mut line) {
+        Ok(n) if n > 0 => Some(line.trim_end_matches(['\n', '\r']).to_string()),
+        _ => None,
+    }
+}
+
+/// Seconds since the start of 1970.
+pub fn b_now() -> i64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64)
+}
+
+pub fn b_sleep(seconds: f64) {
+    if seconds > 0.0 && seconds.is_finite() {
+        std::thread::sleep(std::time::Duration::from_secs_f64(seconds));
+    }
+}

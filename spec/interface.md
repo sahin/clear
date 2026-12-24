@@ -58,7 +58,7 @@ An intent starts with `when user wants to <intent in English>` and contains step
 | `ask <what>` | Collect a missing value. The runtime renders the right input for the type |
 | `explain "<text>"` | Tell the user what is about to happen, before it happens |
 | `confirm "<question>"` | Wait for a yes. A no ends the intent with nothing changed |
-| `do <action>` | Change something: run a flow, call a skill, or set data |
+| `do <action>` | Change something: `do set` a field, or `do run <function>` from the [core language](core.md) |
 | `show <what> as <component>` | Display a result |
 | `generate view` | Compose a view at run time (see [Generated views](#generated-views)) |
 | `undo within <duration>` | Offer to reverse the `do` steps for this long |
@@ -240,6 +240,7 @@ Rows are checked against the fields when the file is compiled.
 | `show <measure> by <time field> as line chart` | A trend over time |
 | `show <Data> as table` | Rows, with `columns`, `sort by`, `limit` |
 | `show <anything> as <Component>` | The value is passed to the component's `value` input |
+| `show <function> with ... as <Component>` | What a [function](core.md) gives. It must not fail or change stored data |
 
 ### `filter` and `filter to`
 

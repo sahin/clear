@@ -141,6 +141,7 @@ fn main() {
         Some(a) => (a.as_str(), &args[1..]),
         None => usage(),
     };
+    let rest = &rest[..rest.iter().position(|a| a == "--").unwrap_or(rest.len())];
     let Some(file) = rest.iter().find(|a| !a.starts_with("--") && a.ends_with(".clear")).map(PathBuf::from) else { usage() };
     let flag = |name: &str| rest.iter().position(|a| a == name).and_then(|i| rest.get(i + 1)).cloned();
 
@@ -161,6 +162,10 @@ fn main() {
                     app.arg("mcp");
                 } else if program {
                     app.arg("run");
+                    // Anything after "--" goes to the program, which reads it with "arguments".
+                    if let Some(i) = args.iter().position(|a| a == "--") {
+                        app.args(&args[i + 1..]);
+                    }
                 } else {
                     app.arg("serve");
                     if let Some(p) = flag("--port") {
@@ -168,7 +173,10 @@ fn main() {
                     }
                 }
                 // The app keeps its data next to the .clear file.
-                app.current_dir(file.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new(".")));
+                // A program stays where it was started, so the paths it is given mean what the user meant.
+                if !program {
+                    app.current_dir(file.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new(".")));
+                }
                 app.status().map(|s| exit(s.code().unwrap_or(0))).map_err(|e| {
                     eprintln!("Cannot start {}: {e}", bin.display());
                     3

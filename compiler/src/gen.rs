@@ -249,9 +249,14 @@ fn gen_store(m: &Model, o: &mut String) {
             reads.push(read);
         }
         let required: Vec<String> = f.params.iter().map(|(p, _)| p.clone()).collect();
+        if f.uses_store {
+            reads.insert(0, "&mut app.store".to_string());
+        }
         let call = format!("f_{}({})", f.name, reads.join(", "));
         let call = if f.can_fail { format!("{call}?") } else { call };
-        let _ = writeln!(o, "    tools.push(ToolDef {{\n        name: String::from(\"run_{0}\"),\n        description: String::from(\"Runs the function {0} from the .clear file and gives its result.\"),\n        schema: json!({{ \"type\": \"object\", \"properties\": {{ {props} }}, \"required\": {1} }}),\n        call: Box::new(|_app, args| Ok(core::ToAny::to_any(&{call}))),\n    }});", f.name, str_slice(&required).trim_start_matches('&'));
+        let save = if f.changes_store { "\n            app.save();" } else { "" };
+        let about = if f.changes_store { " It changes stored data, so ask the user before calling it." } else { "" };
+        let _ = writeln!(o, "    tools.push(ToolDef {{\n        name: String::from(\"run_{0}\"),\n        description: String::from(\"Runs the function {0} from the .clear file and gives its result.{about}\"),\n        schema: json!({{ \"type\": \"object\", \"properties\": {{ {props} }}, \"required\": {1} }}),\n        call: Box::new(|app, args| {{\n            let result = {call};{save}\n            Ok(core::ToAny::to_any(&result))\n        }}),\n    }});", f.name, str_slice(&required).trim_start_matches('&'));
     }
     let _ = writeln!(o, "    tools\n}}\n");
 }
@@ -351,7 +356,7 @@ fn gen_component(c: &Component, o: &mut String) {
 fn gen_show(m: &Model, s: &Show, fn_name: &str, filters: &str, o: &mut String) {
     let _ = writeln!(o, "fn {fn_name}(store: &Store, f: &Filters) -> View {{\n    let _ = (store, f);");
     let data = match &s.expr {
-        Expr::Literal(_) => None,
+        Expr::Literal(_) | Expr::Call(_) => None,
         Expr::Count(d) | Expr::Rows(d) | Expr::Agg { data: d, .. } => m.data(d),
     };
     if let Some(d) = data {
@@ -396,6 +401,19 @@ fn gen_show(m: &Model, s: &Show, fn_name: &str, filters: &str, o: &mut String) {
                 Expr::Agg { kind, field, .. } => {
                     let _ = writeln!(o, "    let value = runtime::agg({}, rows.iter().map(|r| r.{} as f64).collect());", q(kind), field_ident(field));
                     true
+                }
+                Expr::Call(call) => {
+                    // The function works on a copy of the stored data, so showing can never change it.
+                    let sym = crate::types::symbols(m, &m.functions, &m.choices, &mut Vec::new());
+                    let _ = writeln!(o, "    let mut scratch = store.clone();\n    let store = &mut scratch;");
+                    let code = crate::emit::expression(m, &sym, call);
+                    if call.ty == crate::lang::Ty::Str {
+                        let _ = writeln!(o, "    let owned = {code};\n    let value = owned.as_str();");
+                        false
+                    } else {
+                        let _ = writeln!(o, "    let value = ({code}) as f64;");
+                        true
+                    }
                 }
                 Expr::Literal(text) => {
                     let _ = writeln!(o, "    let value = {};", q(text));
@@ -484,6 +502,22 @@ fn gen_intent(m: &Model, i: &Intent, id: &str, o: &mut String) -> String {
                 let _ = writeln!(body, "    let mut changed = 0;\n    for r in store.{}.iter_mut().filter(|r| {}) {{\n        r.{} = {};\n        changed += 1;\n    }}", snake(data), cond_expr(d, cond), field_ident(field), lit_expr(data, f, value));
                 let _ = writeln!(body, "    out.push(StepOut::Did(format!(\"set {field} to {} on {{changed}} {data} row(s)\")));", value.show().replace('"', ""));
             }
+            Step::DoCall(call) => {
+                let sym = crate::types::symbols(m, &m.functions, &m.choices, &mut Vec::new());
+                let called = crate::types::called(m, call);
+                changes |= called.iter().any(|f| f.changes_store);
+                let name = match &call.kind {
+                    crate::lang::Kind::Name(n, _) => n.clone(),
+                    _ => "the function".to_string(),
+                };
+                let code = crate::emit::expression(m, &sym, call);
+                let report = if call.ty == crate::lang::Ty::Nothing { format!("out.push(StepOut::Did(String::from({})));", q(&format!("ran {name}"))) } else { format!("out.push(StepOut::Did(format!(\"{name} gave {{}}\", core::show(&result))));") };
+                if called.first().is_some_and(|f| f.can_fail) {
+                    let _ = writeln!(body, "    match {code} {{\n        Ok(result) => {{\n            let _ = &result;\n            {report}\n        }}\n        Err(problem) => {{\n            out.push(StepOut::Failed(problem));\n            return out;\n        }}\n    }}");
+                } else {
+                    let _ = writeln!(body, "    {{\n        let result = {code};\n        let _ = &result;\n        {report}\n    }}");
+                }
+            }
             Step::DoOther(t) => {
                 let _ = writeln!(body, "    out.push(StepOut::Agent(String::from({})));", q(t));
             }
@@ -559,7 +593,7 @@ fn tool_function(f: &crate::lang::Function) -> bool {
             _ => false,
         }
     }
-    f.name != "main" && f.params.iter().all(|(_, t)| matches!(t, Ty::Str | Ty::Int | Ty::Float | Ty::Bool)) && shown(&f.gives)
+    f.name != "main" && f.params.iter().all(|(_, t)| matches!(t, Ty::Str | Ty::Int | Ty::Float | Ty::Bool)) && (shown(&f.gives) || f.gives == Ty::Nothing)
 }
 
 /// Names of every MCP tool the app exposes, in the same order the runtime builds them.

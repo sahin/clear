@@ -114,6 +114,8 @@ pub struct Component {
 #[derive(Clone, Debug)]
 pub enum Expr {
     Literal(String),
+    /// A call to a function of the core language.
+    Call(crate::lang::Expr),
     Count(String),
     Agg { kind: String, data: String, field: String, by: Option<String> },
     Rows(String),
@@ -163,6 +165,8 @@ pub enum Step {
     Confirm(String),
     DoSet { data: String, field: String, value: Lit, cond: Cond },
     DoOther(String),
+    /// `do run <function> with ...`
+    DoCall(crate::lang::Expr),
     Show(Show),
     Generate(Vec<String>),
     Undo(String),
@@ -214,6 +218,7 @@ pub struct Model {
     pub agents: Vec<Agent>,
     pub prose: Vec<Prose>,
     pub render: Vec<String>,
+    pub labels: crate::lang::Labels,
     pub functions: Vec<crate::lang::Function>,
     pub choices: Vec<crate::lang::Choice>,
 }
@@ -503,6 +508,22 @@ fn show(node: &Node, m: &Model, diags: &mut Vec<Diag>) -> Option<Show> {
     let t: Vec<&str> = expr_text.split_whitespace().collect();
     s.expr = match (unquote(expr_text), t.as_slice()) {
         (Some(text), _) => Expr::Literal(text),
+        (_, [name, ..]) if m.functions.iter().any(|f| f.name == *name) => {
+            let mut call = crate::lang::expression(expr_text, node.line, &m.labels, diags);
+            crate::types::check_standalone(m, &mut call, diags);
+            for f in crate::types::called(m, &call) {
+                if f.can_fail {
+                    err(diags, node.line, format!("\"{}\" can fail, so it cannot be shown directly. Show a function that cannot fail.", f.name));
+                }
+                if f.changes_store {
+                    err(diags, node.line, format!("\"{}\" changes stored data. Showing something must not change anything.", f.name));
+                }
+            }
+            if !matches!(call.ty, crate::lang::Ty::Str | crate::lang::Ty::Int | crate::lang::Ty::Float | crate::lang::Ty::Unknown) {
+                err(diags, node.line, format!("A function shown here must give a string, an integer or a float. This gives {}.", call.ty.name()));
+            }
+            Expr::Call(call)
+        }
         (_, ["count", "of", d]) => Expr::Count(d.to_string()),
         (_, [kind @ ("sum" | "average" | "min" | "max"), "of", path]) | (_, [kind @ ("sum" | "average" | "min" | "max"), "of", path, "by", _]) => {
             let Some((d, f)) = path.split_once('.') else {
@@ -550,7 +571,7 @@ fn show(node: &Node, m: &Model, diags: &mut Vec<Diag>) -> Option<Show> {
 
     // Everything the show refers to must exist and fit.
     let data_name = match &s.expr {
-        Expr::Literal(_) => None,
+        Expr::Literal(_) | Expr::Call(_) => None,
         Expr::Count(d) | Expr::Rows(d) | Expr::Agg { data: d, .. } => Some(d.clone()),
     };
     if let Some(dn) = &data_name {
@@ -726,6 +747,14 @@ fn intent(title: &str, node: &Node, m: &Model, diags: &mut Vec<Diag>) -> Intent 
                         },
                         None => err(diags, n.line, "A set step reads: do set Customer.status \"paused\" where name is \"Globex\"."),
                     }
+                } else if let Some(call_text) = rest.strip_prefix("run ").filter(|t| m.functions.iter().any(|f| t.split_whitespace().next() == Some(f.name.as_str()))) {
+                    let mut call = crate::lang::expression(call_text, n.line, &m.labels, diags);
+                    crate::types::check_standalone(m, &mut call, diags);
+                    // The contract reaches into functions: one that changes stored data needs a yes first.
+                    if !confirmed && crate::types::called(m, &call).iter().any(|f| f.changes_store) {
+                        err(diags, n.line, "This function changes stored data, so the step needs a confirm step before it.");
+                    }
+                    i.steps.push(Step::DoCall(call));
                 } else {
                     i.steps.push(Step::DoOther(rest.to_string()));
                 }
@@ -786,6 +815,9 @@ pub fn build(nodes: &[Node], diags: &mut Vec<Diag>) -> Model {
     }
     // What each function, choice option and data block takes after "with", gathered before any body is parsed.
     let mut labels = crate::lang::Labels::new();
+    for (name, params, _, _) in crate::types::builtins() {
+        labels.insert(name.to_string(), params.iter().map(|(p, _)| p.to_string()).collect());
+    }
     for d in &m.data {
         labels.insert(d.name.clone(), d.fields.iter().map(|f| f.name.clone()).collect());
     }
@@ -811,6 +843,7 @@ pub fn build(nodes: &[Node], diags: &mut Vec<Diag>) -> Model {
     crate::types::check(&m, &mut functions, &mut choices, diags);
     m.functions = functions;
     m.choices = choices;
+    m.labels = labels;
     for (kw, name, node) in &blocks {
         match *kw {
             "screen" if !node.children.iter().any(|n| n.text.starts_with("layout dashboard")) => {

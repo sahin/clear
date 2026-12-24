@@ -231,6 +231,8 @@ pub enum StepOut {
     Undo(String),
     Generate(&'static [&'static str]),
     Agent(String),
+    /// A function called by the chat failed. The intent stops here.
+    Failed(String),
 }
 
 pub struct IntentDef {
@@ -343,6 +345,7 @@ fn steps_json(steps: &[StepOut], html: bool) -> Value {
                 StepOut::Show(v) => json!({ "step": "show", "result": v.json() }),
                 StepOut::Undo(t) => json!({ "step": "undo", "text": format!("This can be undone for {t}.") }),
                 StepOut::Generate(allowed) => json!({ "step": "generate view", "text": "Compose a view for the user from the data tools, within these limits.", "limits": allowed }),
+                StepOut::Failed(t) => json!({ "step": "failed", "text": t }),
                 StepOut::Agent(t) => json!({ "step": "agent", "text": format!("Not compiled. The agent carries out: {t}") }),
             })
             .collect(),
