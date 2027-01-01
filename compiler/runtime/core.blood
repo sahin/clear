@@ -1,0 +1,474 @@
+// Clear core runtime for the Blood backend.
+// Copied into every program the compiler turns into Blood.
+// Channels and tasks are copyable handles: Clear values are never shared by name,
+// but a channel or a task is a handle to work that lives elsewhere.
+
+pub trait ClearShow {
+    fn clear_show(x: Self) -> str
+}
+
+impl ClearShow for str {
+    fn clear_show(x: str) -> str {
+        x.clone()
+    }
+}
+impl ClearShow for i64 {
+    fn clear_show(x: i64) -> str {
+        std.text.show(x)
+    }
+}
+impl ClearShow for bool {
+    fn clear_show(x: bool) -> str {
+        std.text.show(x)
+    }
+}
+impl ClearShow for f64 {
+    fn clear_show(x: f64) -> str {
+        let s = std.text.show(x)
+        if std.text.ends_with(s, ".0") {
+            s[0..(s.len() - 2u64)].clone()
+        } else {
+            s
+        }
+    }
+}
+impl ClearShow for std.json.Value {
+    fn clear_show(x: std.json.Value) -> str {
+        match x.as_str() {
+            .Some(s) => s.clone()
+            .None => if x.is_null() { "nothing" } else { x.encode() }
+        }
+    }
+}
+impl<T: ClearShow> ClearShow for Vec<T> {
+    fn clear_show(x: Vec<T>) -> str {
+        let out = "["
+        let i: u64 = 0
+        for item in x {
+            if i > 0u64 {
+                out.push(", ")
+            }
+            out.push(ClearShow.clear_show(item))
+            i += 1u64
+        }
+        out.push("]")
+        out
+    }
+}
+impl<T: ClearShow> ClearShow for Option<T> {
+    fn clear_show(x: Option<T>) -> str {
+        match x {
+            .Some(v) => ClearShow.clear_show(v)
+            .None => "nothing"
+        }
+    }
+}
+impl<K: ClearShow + std.Clone + std.Ord, V: ClearShow + std.Clone> ClearShow for std.BTreeMap<K, V> {
+    fn clear_show(x: std.BTreeMap<K, V>) -> str {
+        let out = "{"
+        let i: u64 = 0
+        for key in x.keys_cloned() {
+            if i > 0u64 {
+                out.push(", ")
+            }
+            out.push(ClearShow.clear_show(key.clone()))
+            out.push(": ")
+            out.push(ClearShow.clear_show(x.get_cloned(key) ?? unreachable_value()))
+            i += 1u64
+        }
+        out.push("}")
+        out
+    }
+}
+
+fn unreachable_value<T: std.Clone>() -> T {
+    let empty: Vec<T> = []
+    empty[0].clone()
+}
+
+@derive(Show)
+pub struct Problem { message: str }
+
+pub fn problem(message: str) -> Problem {
+    Problem { message: message.clone() }
+}
+
+pub fn say(text: str) needs { std.sys.Stdio } {
+    std.sys.Stdio.write_out(std.bytes.of_str("$text\n")) catch { std.sys.IoError { .. } => () }
+}
+
+pub fn say_err(text: str) needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln(text)
+}
+
+pub fn stop<T: std.Clone>(message: str) -> T needs { std.sys.Stdio } {
+    say_err("Stopped: $message")
+    unreachable_value()
+}
+
+pub fn divide(a: i64, b: i64) -> i64 needs { std.sys.Stdio } {
+    if b == 0i64 {
+        return stop("Cannot divide by zero.")
+    }
+    a / b
+}
+
+pub fn remainder(a: i64, b: i64) -> i64 needs { std.sys.Stdio } {
+    if b == 0i64 {
+        return stop("Cannot take the remainder of dividing by zero.")
+    }
+    a % b
+}
+
+pub fn at<T: std.Clone>(list: Vec<T>, index: i64) -> Option<T> {
+    if index < 0i64 {
+        .None
+    } else {
+        list.get_cloned(index.to_u64())
+    }
+}
+
+pub fn set_at<T>(mut list: Vec<T>, index: i64, move value: T) needs { std.sys.Stdio } {
+    if index < 0i64 || index.to_u64() >= list.len() {
+        let _: i64 = stop("Cannot change position $index of a list that has ${list.len()} items.")
+    }
+    try {
+        list.set(index.to_u64(), move value)?
+    } catch {
+        std.NotFound {} => {
+            let _: i64 = stop("Cannot change position $index of a list that has ${list.len()} items.")
+        }
+    }
+}
+
+pub fn length_of_list<T>(list: Vec<T>) -> i64 {
+    list.len().to_i64()
+}
+pub fn length_of_text(text: str) -> i64 {
+    std.text.char_count(text).to_i64()
+}
+pub fn length_of_map<K, V: ?Discard>(map: std.BTreeMap<K, V>) -> i64 {
+    map.len().to_i64()
+}
+
+pub fn list_contains<T: std.Eq>(list: Vec<T>, item: T) -> bool {
+    for x in list {
+        if x == item {
+            return true
+        }
+    }
+    false
+}
+
+pub fn parse_int(text: str) -> Option<i64> {
+    let n: Option<i64> = try std.num.parse_i64(std.text.trim(text))
+    n
+}
+pub fn parse_float(text: str) -> Option<f64> {
+    let n: Option<f64> = try std.num.parse_f64(std.text.trim(text))
+    n
+}
+pub fn parse_bool(text: str) -> Option<bool> {
+    let n: Option<bool> = try std.num.parse_bool(std.text.trim(text))
+    n
+}
+
+pub fn text_as_any(text: str) -> std.json.Value {
+    std.json.Value.parse(text) catch { std.json.Bad { .. } => std.json.Value.Str { value: text.clone() } }
+}
+
+pub fn any_field(value: std.json.Value, field: str) -> std.json.Value {
+    match value.get_view(field) {
+        .Some(v) => v.to_owned()
+        .None => std.json.Value.Null
+    }
+}
+
+pub fn any_index(value: std.json.Value, index: i64) -> std.json.Value {
+    if index < 0i64 {
+        return std.json.Value.Null
+    }
+    match value.at_view(index.to_u64()) {
+        .Some(v) => v.to_owned()
+        .None => std.json.Value.Null
+    }
+}
+
+pub fn any_as_string(value: std.json.Value) -> Option<str> {
+    value.as_str()
+}
+pub fn any_as_integer(value: std.json.Value) -> Option<i64> {
+    match value.as_i64() {
+        .Some(n) => .Some(n)
+        .None => match value.as_f64() {
+            .Some(n) => if n == n.to_i64().to_f64() { .Some(n.to_i64()) } else { .None }
+            .None => .None
+        }
+    }
+}
+pub fn any_as_float(value: std.json.Value) -> Option<f64> {
+    value.as_f64()
+}
+pub fn any_as_boolean(value: std.json.Value) -> Option<bool> {
+    value.as_bool()
+}
+
+pub fn json_quote(text: str) -> str {
+    std.json.Value.Str { value: text.clone() }.encode()
+}
+
+pub fn join_text(a: str, b: str) -> str {
+    std.text.concat(a, b)
+}
+
+pub fn join_shown(parts: Vec<str>) -> str {
+    std.text.join(parts, "")
+}
+
+pub fn to_any_str(x: str) -> std.json.Value {
+    std.json.Value.Str { value: x.clone() }
+}
+pub fn to_any_i64(x: i64) -> std.json.Value {
+    std.json.Value.from_i64(x)
+}
+pub fn to_any_f64(x: f64) -> std.json.Value {
+    std.json.Value.from_f64(x)
+}
+pub fn to_any_bool(x: bool) -> std.json.Value {
+    std.json.Value.Bool { value: x }
+}
+pub fn to_any_any(x: std.json.Value) -> std.json.Value {
+    x.clone()
+}
+pub fn to_any_opt<T>(x: Option<T>, f: T -> std.json.Value) -> std.json.Value {
+    match x {
+        .Some(v) => f(v)
+        .None => std.json.Value.Null
+    }
+}
+pub fn to_any_list<T>(x: Vec<T>, f: T -> std.json.Value) -> std.json.Value {
+    let parts: Vec<str> = []
+    for item in x {
+        parts.push(f(item).encode())
+    }
+    let text = "[${std.text.join(parts, ",")}]"
+    std.json.Value.parse(text) catch { std.json.Bad { .. } => std.json.Value.Null }
+}
+pub fn to_any_map<V: std.Clone>(x: std.BTreeMap<str, V>, f: V -> std.json.Value) -> std.json.Value {
+    let parts: Vec<str> = []
+    for key in x.keys_cloned() {
+        let value = x.get_cloned(key.clone()) ?? unreachable_value()
+        parts.push("${json_quote(key)}:${f(value).encode()}")
+    }
+    let text = "{${std.text.join(parts, ",")}}"
+    std.json.Value.parse(text) catch { std.json.Bad { .. } => std.json.Value.Null }
+}
+
+// ---------- Copyable handles ----------
+
+@derive(Copy)
+pub struct Chan { id: u64 }
+
+@derive(Copy)
+pub struct Job { id: u64 }
+
+pub struct ChanState<T> {
+    lock: std.sync.Atomic<u32>
+    queue: std.VecDeque<T>
+    closed: bool
+    wait: std.sync.WaitFlag
+}
+
+pub struct JobState<T> {
+    done: std.sync.WaitFlag
+    failed: bool
+    problem: str
+    value: Option<T>
+}
+
+pub fn chan_new<T: std.Portable + std.Storable>() -> Chan {
+    let state = ChanState<T> {
+        lock: std.sync.Atomic.new(0u32)
+        queue: std.VecDeque.new()
+        closed: false
+        wait: std.sync.WaitFlag.new()
+    }
+    Chan { id: std.hot.box_new_shared(move state) }
+}
+
+pub fn chan_send<T: std.Portable + std.Storable + std.Clone>(ch: Chan, item: T) needs { std.sys.Stdio } {
+    loop {
+        let sent = std.hot.try_with_box_mut<ChanState<T>, bool>(ch.id) { mut s =>
+            if s.closed {
+                true
+            } else {
+                s.queue.push_back(item.clone())
+                s.wait.notify_all()
+                false
+            }
+        }
+        if sent is .Some(true) {
+            let _: i64 = stop("Cannot send to a channel that was closed.")
+        }
+        if sent is .Some(false) {
+            return
+        }
+    }
+}
+
+pub fn chan_recv<T: std.Portable + std.Storable + std.Clone>(ch: Chan) -> Option<T> {
+    loop {
+        let step = std.hot.try_with_box_mut<ChanState<T>, Option<Option<T>>>(ch.id) { mut s =>
+            let got = s.queue.pop_front()
+            if got is .Some(_) {
+                .Some(got)
+            } else if s.closed {
+                .Some(.None)
+            } else {
+                .None
+            }
+        }
+        if step is .Some(.Some(got)) {
+            return got
+        }
+        let _ = std.hot.try_with_box<ChanState<T>, bool>(ch.id) { s => s.wait.wait_timeout(1_000_000u64) }
+    }
+}
+
+pub fn chan_close<T: std.Portable + std.Storable>(ch: Chan) {
+    loop {
+        let closed = std.hot.try_with_box_mut<ChanState<T>, bool>(ch.id) { mut s =>
+            s.closed = true
+            s.wait.notify_all()
+            true
+        }
+        if closed is .Some(_) {
+            return
+        }
+    }
+}
+
+pub fn snap<T: std.Portable + std.Storable + std.Clone>(id: u64) -> T {
+    loop {
+        let taken = std.hot.try_box_take<T>(id)
+        if taken is .Some(state) {
+            let value = state.clone()
+            let held = state
+            loop {
+                let put = std.hot.try_box_put<T>(id, move held)
+                match put {
+                    .None => return value
+                    .Some(back) => held = back
+                }
+            }
+        }
+    }
+}
+
+pub fn stash<T: std.Portable + std.Storable>(move value: T) -> u64 {
+    std.hot.box_new_shared(move value)
+}
+
+pub fn job_new<T: std.Portable + std.Storable>() -> Job {
+    let state = JobState<T> {
+        done: std.sync.WaitFlag.new()
+        failed: false
+        problem: ""
+        value: .None
+    }
+    Job { id: std.hot.box_new_shared(move state) }
+}
+
+pub fn job_ok<T: std.Portable + std.Storable + std.Clone>(job: Job, value: T) {
+    loop {
+        let done = std.hot.try_with_box_mut<JobState<T>, bool>(job.id) { mut s =>
+            s.value = .Some(value.clone())
+            s.done.notify_all()
+            true
+        }
+        if done is .Some(_) {
+            return
+        }
+    }
+}
+
+pub fn job_fail<T: std.Portable + std.Storable>(job: Job, message: str) {
+    loop {
+        let done = std.hot.try_with_box_mut<JobState<T>, bool>(job.id) { mut s =>
+            s.failed = true
+            s.problem = message.clone()
+            s.done.notify_all()
+            true
+        }
+        if done is .Some(_) {
+            return
+        }
+    }
+}
+
+fn job_done<T: std.Portable + std.Storable>(job: Job) -> bool {
+    loop {
+        let done = std.hot.try_with_box<JobState<T>, bool>(job.id) { s => s.done.is_set() }
+        if done is .Some(true) {
+            return true
+        }
+        let _ = std.hot.try_with_box<JobState<T>, bool>(job.id) { s => s.done.wait_timeout(1_000_000u64) }
+    }
+}
+
+fn job_failed<T: std.Portable + std.Storable>(job: Job) -> bool {
+    loop {
+        let failed = std.hot.try_with_box<JobState<T>, bool>(job.id) { s => s.failed }
+        if failed is .Some(v) {
+            return v
+        }
+    }
+}
+
+fn job_problem<T: std.Portable + std.Storable>(job: Job) -> str {
+    loop {
+        let message = std.hot.try_with_box<JobState<T>, str>(job.id) { s => s.problem.clone() }
+        if message is .Some(v) {
+            return v
+        }
+    }
+}
+
+fn job_take_value<T: std.Portable + std.Storable + std.Clone>(job: Job) -> Option<T> {
+    loop {
+        let taken = std.hot.try_box_take<JobState<T>>(job.id)
+        if taken is .Some(state) {
+            let got = state.value.clone()
+            let held = state
+            loop {
+                let put = std.hot.try_box_put<JobState<T>>(job.id, move held)
+                match put {
+                    .None => return got
+                    .Some(back) => held = back
+                }
+            }
+        }
+    }
+}
+
+pub fn job_wait<T: std.Portable + std.Storable + std.Clone>(job: Job) -> T needs { std.sys.Stdio } {
+    let _ = job_done<T>(job)
+    if job_failed<T>(job) {
+        return stop(job_problem<T>(job))
+    }
+    match job_take_value<T>(job) {
+        .Some(v) => v
+        .None => stop("This task was already waited for. A task gives its result once.")
+    }
+}
+
+pub fn job_wait_result<T: std.Portable + std.Storable + std.Clone>(job: Job) -> T needs { std.sys.Stdio } fails { Problem } {
+    let _ = job_done<T>(job)
+    if job_failed<T>(job) {
+        fail Problem { message: job_problem<T>(job) }
+    }
+    match job_take_value<T>(job) {
+        .Some(v) => v
+        .None => stop("This task was already waited for. A task gives its result once.")
+    }
+}

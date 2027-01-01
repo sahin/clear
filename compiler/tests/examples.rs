@@ -4,7 +4,17 @@ use std::path::PathBuf;
 use std::process::Command;
 
 fn clear(args: &[&str]) -> (bool, String) {
-    let out = Command::new(env!("CARGO_BIN_EXE_clear")).args(args).output().expect("run clear");
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_clear"));
+    if let Some(home) = std::env::var_os("HOME") {
+        let blood = std::path::PathBuf::from(&home).join(".blood/bin");
+        if blood.exists() {
+            let mut path = std::env::var_os("PATH").unwrap_or_default();
+            path.push(":");
+            path.push(blood);
+            cmd.env("PATH", path);
+        }
+    }
+    let out = cmd.args(args).output().expect("run clear");
     (out.status.success(), format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr)))
 }
 
@@ -29,6 +39,15 @@ fn every_example_checks() {
             assert!(ok, "{} failed:\n{out}", path.display());
         }
     }
+}
+
+#[test]
+fn emits_blood_for_a_program() {
+    let (ok, blood) = clear(&["emit", &example("shapes.clear")]);
+    assert!(ok, "{blood}");
+    assert!(blood.contains("namespace clear"));
+    assert!(blood.contains("pub enum Shape"));
+    assert!(blood.contains("pub fn f_area"));
 }
 
 #[test]
@@ -144,7 +163,7 @@ fn arguments_are_named_and_checked() {
     assert!(out.contains("does not take \"m\"") && out.contains("needs \"n\""), "{out}");
 }
 
-/// Builds two example programs with cargo and compares what they print. Slow, so it is one test.
+/// Builds two example programs through Blood and compares what they print. Slow, so it is one test.
 #[test]
 fn programs_run_and_print_what_they_should() {
     let dir = std::env::temp_dir().join(format!("clear-run-{}", std::process::id()));

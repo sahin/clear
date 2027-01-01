@@ -14,7 +14,7 @@ The specification is a draft. A first compiler exists in `compiler/`; see [spec/
 
 ## v0.3 — Core Language
 
-A general-purpose core, compiled to Rust. See [spec/core.md](../spec/core.md).
+A general-purpose core. Programs compile through Blood to native code. See [spec/core.md](../spec/core.md).
 
 | Milestone | Status |
 |-----------|--------|
@@ -51,6 +51,7 @@ Generate runnable code from validated `.clear` files.
 
 | Milestone | Status |
 |-----------|--------|
+| Blood target for programs (`function`, `choice`, `data`, `main`) | Done |
 | Rust target for `data`, `component`, dashboard `screen`, `chat` | Done |
 | Rust target for `flow`, `rule`, `skill`, `api`, `event` | Planned |
 | MCP server and agent definitions from any file | Done |

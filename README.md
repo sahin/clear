@@ -44,7 +44,7 @@ Created by [Sahin](https://github.com/sahin) at [Lovie](https://lovie.com) — a
 
 ## Status
 
-Clear is early. The specification is a draft, and a first compiler exists: it turns the `data`, `component`, dashboard `screen`, and `chat` parts of a file into Rust and a native app. The other keywords are specified and not compiled yet.
+Clear is early. The specification is a draft, and a first compiler exists. A file that is only a program compiles through [Blood](https://github.com/anomalyco/blood) to native code. A product with screens, chats, or components still compiles through Rust, so the web interface and MCP server stay as they are. The other keywords are specified and not compiled yet.
 
 | Artifact | Status |
 |----------|--------|
@@ -52,7 +52,7 @@ Clear is early. The specification is a draft, and a first compiler exists: it tu
 | Examples | 12 use cases (see `examples/`) |
 | Interface layer | Draft for v0.2 (see `spec/interface.md`) |
 | Website | Live at [sahin.io/clear](https://sahin.io/clear). Rebuilt version in `website/`, not yet deployed |
-| Compiler (`compiler/`) | Works for `function`, `choice`, `data`, `component`, dashboard `screen`, `chat` |
+| Compiler (`compiler/`) | Programs compile through Blood to native code. Products with `data`, `component`, dashboard `screen`, and `chat` compile through Rust |
 | Core language | Draft for v0.3 (see `spec/core.md`). No modules or standard library yet |
 | Compiled app | Web interface and MCP server in one binary |
 | `flow`, `rule`, `skill` | Not compiled. Handed to the generated agent as instructions |
@@ -62,7 +62,7 @@ Clear is early. The specification is a draft, and a first compiler exists: it tu
 
 ## Try It
 
-You need a [Rust toolchain](https://rustup.rs).
+You need a [Rust toolchain](https://rustup.rs). Programs also need [Blood](https://github.com/anomalyco/blood).
 
 ```sh
 cargo install --path compiler
@@ -74,11 +74,12 @@ That compiles the file to Rust, builds a native binary, and starts it at http://
 ```sh
 clear check examples/crm.clear   # find every problem, write nothing
 clear emit  examples/crm.clear   # print the generated Rust
+clear emit  examples/shapes.clear # print the generated Blood
 ```
 
 A file that starts with `#!/usr/bin/env clear` can be made executable and run directly: `./examples/crm.clear`.
 
-What the compiler can turn into Rust, it does. What it cannot yet, such as the steps of a `flow`, it lists and hands to the agent as instructions. See [spec/execution.md](spec/execution.md).
+A program is a file with a `main` function and no screens, chats, or components. The compiler turns that file into Blood, and Blood turns the Blood into native code. What the compiler cannot yet turn into running code, such as the steps of a `flow`, it lists and hands to the agent as instructions. See [spec/execution.md](spec/execution.md).
 
 ## The Core Language (Draft for v0.3)
 

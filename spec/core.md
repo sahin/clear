@@ -348,20 +348,22 @@ A function that takes only strings, numbers and booleans is exposed as an MCP to
 
 ## How it compiles
 
-| Clear | Rust |
-|-------|------|
-| `function f` | `fn f_f(...)` |
-| `can fail` | `Result<T, String>` |
-| `try` | `?` |
-| `maybe T` | `Option<T>` |
-| `choice` | `enum` with named fields |
-| `match` | `match`, exhaustive |
-| `list`, `map` | `Vec`, `BTreeMap` |
-| `anything` | `serde_json::Value` |
-| `start` | A thread |
-| `channel of T` | A shared queue with a condition variable |
+A file that is only a program compiles to Blood, and Blood compiles that to native code. A product that also has screens, chats, or components still compiles the same core to Rust.
 
-Every mistake is reported against the `.clear` file, in English, before any Rust is written. If the generated Rust ever fails to compile, that is a bug in the Clear compiler.
+| Clear | Blood | Rust |
+|-------|-------|------|
+| `function f` | `fn f_f(...)` | `fn f_f(...)` |
+| `can fail` | `fails { Problem }` | `Result<T, String>` |
+| `try` | `?` | `?` |
+| `maybe T` | `Option<T>` | `Option<T>` |
+| `choice` | `enum` with named fields | `enum` with named fields |
+| `match` | `match`, exhaustive | `match`, exhaustive |
+| `list`, `map` | `Vec`, `BTreeMap` | `Vec`, `BTreeMap` |
+| `anything` | `std.json.Value` | `serde_json::Value` |
+| `start` | A Blood task | A thread |
+| `channel of T` | A shared queue | A shared queue with a condition variable |
+
+Every mistake is reported against the `.clear` file, in English, before any Blood or Rust is written. If the generated Blood or Rust ever fails to compile, that is a bug in the Clear compiler.
 
 ## Not built yet
 

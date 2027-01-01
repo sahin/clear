@@ -1,10 +1,15 @@
-//! clear: structured English to Rust.
+//! clear: structured English to native code.
 //!
 //!   clear check <file.clear>          find every problem, write nothing
-//!   clear emit  <file.clear>          print the generated Rust
-//!   clear build <file.clear>          write a Rust crate and compile it to a native binary
-//!   clear run   <file.clear>          build, then start the app
+//!   clear emit  <file.clear>          print the generated Blood or Rust
+//!   clear build <file.clear>          compile the file to a native binary
+//!   clear run   <file.clear>          build, then start the program or app
+//!
+//! A file that is only a program (functions, choices, data, and a `main`) compiles
+//! through Blood to native code. A product with screens, chats, or components still
+//! compiles through Rust, so the web interface and MCP server stay as they are.
 
+mod blood;
 mod emit;
 mod gen;
 mod lang;
@@ -22,6 +27,11 @@ const CSS: &str = include_str!("../assets/app.css");
 struct Compiled {
     model: model::Model,
     rust: String,
+    blood: Option<String>,
+}
+
+fn is_program(m: &model::Model) -> bool {
+    m.screens.is_empty() && m.chats.is_empty() && m.components.is_empty() && m.functions.iter().any(|f| f.name == "main")
 }
 
 fn compile(path: &Path) -> Result<Compiled, i32> {
@@ -46,14 +56,30 @@ fn compile(path: &Path) -> Result<Compiled, i32> {
     }
     let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let rust = gen::rust(&model, &name);
-    Ok(Compiled { model, rust })
+    let blood = if is_program(&model) {
+        if let Some(fn_name) = blood::start_outside_main(&model.functions) {
+            eprintln!("\"start\" currently runs only in \"main\". Move the start of \"{fn_name}\" into \"main\".");
+            return Err(1);
+        }
+        let mut diags = Vec::new();
+        let sym = types::symbols(&model, &model.functions, &model.choices, &mut diags);
+        Some(blood::blood(&model, &sym, &model.functions, &model.choices, &name))
+    } else {
+        None
+    };
+    Ok(Compiled { model, rust, blood })
 }
 
-fn report(m: &model::Model) {
+fn report(c: &Compiled) {
+    let m = &c.model;
     let count = |n: usize, what: &str| format!("{n} {what}{}", if n == 1 { "" } else { "s" });
     println!("{} v{}", m.name, m.version);
-    println!("  Compiled to Rust: {}, {}, {}, {}, {}, {}", count(m.functions.len(), "function"), count(m.choices.len(), "choice"), count(m.data.len(), "data block"), count(m.components.len(), "component"), count(m.screens.len(), "screen"), count(m.chats.len(), "chat"));
-    println!("  MCP tools: {}", gen::tool_names(m).len());
+    if c.blood.is_some() {
+        println!("  Compiled to Blood: {}, {}, {}", count(m.functions.len(), "function"), count(m.choices.len(), "choice"), count(m.data.len(), "data block"));
+    } else {
+        println!("  Compiled to Rust: {}, {}, {}, {}, {}, {}", count(m.functions.len(), "function"), count(m.choices.len(), "choice"), count(m.data.len(), "data block"), count(m.components.len(), "component"), count(m.screens.len(), "screen"), count(m.chats.len(), "chat"));
+        println!("  MCP tools: {}", gen::tool_names(m).len());
+    }
     let handed: Vec<String> = m.prose.iter().filter(|p| matches!(p.keyword.as_str(), "flow" | "rule" | "skill")).map(|p| format!("{} {}", p.keyword, p.name)).collect();
     if !handed.is_empty() {
         println!("  Handed to the agent as instructions, not compiled: {}", handed.join(", "));
@@ -79,9 +105,74 @@ fn write(path: &Path, text: &str) {
     }
 }
 
+fn blood_bin() -> PathBuf {
+    if let Ok(path) = std::env::var("BLOOD") {
+        return PathBuf::from(path);
+    }
+    if Command::new("blood").arg("--version").output().map(|o| o.status.success()).unwrap_or(false) {
+        return PathBuf::from("blood");
+    }
+    if let Some(home) = std::env::var_os("HOME") {
+        let candidate = PathBuf::from(home).join(".blood/bin/blood");
+        if candidate.exists() {
+            return candidate;
+        }
+    }
+    PathBuf::from("blood")
+}
+
+/// Writes a Blood package and compiles it. Returns the path of the binary.
+fn build_blood(path: &Path, c: &Compiled, out: Option<PathBuf>, quiet: bool) -> Result<PathBuf, i32> {
+    let slug = gen::slug(&c.model.ident);
+    let dir = out.unwrap_or_else(|| path.parent().unwrap_or(Path::new(".")).join("build").join(&slug));
+    let source = c.blood.as_ref().expect("program");
+    write(&dir.join("package.blood"), &blood::package_blood(&slug.replace('-', "_")));
+    write(&dir.join("main.blood"), source);
+
+    if !quiet {
+        report(c);
+        println!("  Blood written to {}", dir.join("main.blood").display());
+        println!("  Compiling...");
+    }
+    let blood = blood_bin();
+    let built = if quiet {
+        Command::new(&blood).args(["build"]).current_dir(&dir).output().map(|o| {
+            if !o.status.success() {
+                eprint!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
+            }
+            o.status
+        })
+    } else {
+        Command::new(&blood).args(["build"]).current_dir(&dir).status()
+    };
+    match built {
+        Ok(s) if s.success() => {}
+        Ok(_) => {
+            eprintln!("The generated Blood did not compile. That is a bug in the Clear compiler, not in your file.");
+            return Err(3);
+        }
+        Err(e) => {
+            eprintln!("Could not run blood ({e}). Clear programs need Blood: https://github.com/anomalyco/blood");
+            return Err(3);
+        }
+    }
+    let named = dir.join(slug.replace('-', "_"));
+    let bin = if dir.join("clear").exists() {
+        dir.join("clear")
+    } else if named.exists() {
+        named
+    } else {
+        dir.join(&slug)
+    };
+    let bin = bin.canonicalize().unwrap_or(bin);
+    if !quiet {
+        println!("  Binary:  {}", bin.display());
+    }
+    Ok(bin)
+}
+
 /// Writes the crate and compiles it. Returns the path of the binary.
-fn build(path: &Path, out: Option<PathBuf>, quiet: bool) -> Result<PathBuf, i32> {
-    let c = compile(path)?;
+fn build_rust(path: &Path, c: &Compiled, out: Option<PathBuf>, quiet: bool) -> Result<PathBuf, i32> {
     let slug = gen::slug(&c.model.ident);
     let dir = out.unwrap_or_else(|| path.parent().unwrap_or(Path::new(".")).join("build").join(&slug));
     write(&dir.join("Cargo.toml"), &gen::cargo_toml(&c.model));
@@ -91,7 +182,7 @@ fn build(path: &Path, out: Option<PathBuf>, quiet: bool) -> Result<PathBuf, i32>
     write(&dir.join("assets/app.css"), CSS);
 
     if !quiet {
-        report(&c.model);
+        report(c);
         println!("  Rust written to {}", dir.join("src/main.rs").display());
         println!("  Compiling...");
     }
@@ -128,8 +219,17 @@ fn build(path: &Path, out: Option<PathBuf>, quiet: bool) -> Result<PathBuf, i32>
     Ok(bin)
 }
 
+fn build(path: &Path, out: Option<PathBuf>, quiet: bool) -> Result<PathBuf, i32> {
+    let c = compile(path)?;
+    if c.blood.is_some() {
+        build_blood(path, &c, out, quiet)
+    } else {
+        build_rust(path, &c, out, quiet)
+    }
+}
+
 fn usage() -> ! {
-    eprintln!("clear: structured English to Rust\n\n  clear check <file.clear>               find every problem, write nothing\n  clear emit  <file.clear>               print the generated Rust\n  clear build <file.clear> [--out DIR]   write a Rust crate and compile a native binary\n  clear run   <file.clear> [--port N]    build, then start the app\n  clear mcp   <file.clear>               build, then serve the app's tools over MCP (stdio)");
+    eprintln!("clear: structured English to native code\n\n  clear check <file.clear>               find every problem, write nothing\n  clear emit  <file.clear>               print the generated Blood or Rust\n  clear build <file.clear> [--out DIR]   compile a native binary\n  clear run   <file.clear> [--port N]    build, then start the program or app\n  clear mcp   <file.clear>               build, then serve the app's tools over MCP (stdio)");
     exit(2)
 }
 
@@ -146,21 +246,36 @@ fn main() {
 
     let code = match cmd {
         "check" => compile(&file).map(|c| {
-            report(&c.model);
+            report(&c);
             println!("  No problems.");
         }),
-        "emit" => compile(&file).map(|c| print!("{}", c.rust)),
+        "emit" => compile(&file).map(|c| {
+            if let Some(blood) = &c.blood {
+                print!("{blood}");
+            } else {
+                print!("{}", c.rust);
+            }
+        }),
         "build" => build(&file, flag("--out").map(PathBuf::from), false).map(|_| ()),
         "run" | "mcp" => {
             // A file that is only a program prints its own output, so the build stays quiet.
-            let program = compile(&file).map(|c| c.model.screens.is_empty() && c.model.chats.is_empty() && c.model.functions.iter().any(|f| f.name == "main"));
-            program.and_then(|program| {
-                let bin = build(&file, flag("--out").map(PathBuf::from), cmd == "mcp" || program)?;
+            let compiled = compile(&file);
+            compiled.and_then(|c| {
+                let program = c.blood.is_some();
+                if cmd == "mcp" && program {
+                    eprintln!("This file is a program, not an app. Run it with \"clear run\".");
+                    return Err(2);
+                }
+                let bin = if program {
+                    build_blood(&file, &c, flag("--out").map(PathBuf::from), cmd == "mcp" || program)?
+                } else {
+                    build_rust(&file, &c, flag("--out").map(PathBuf::from), cmd == "mcp" || program)?
+                };
                 let mut app = Command::new(&bin);
                 if cmd == "mcp" {
                     app.arg("mcp");
                 } else if program {
-                    app.arg("run");
+                    // Blood binaries start at main. No extra argument.
                 } else {
                     app.arg("serve");
                     if let Some(p) = flag("--port") {

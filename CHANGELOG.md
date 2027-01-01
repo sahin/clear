@@ -8,7 +8,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
-- Core language, draft for v0.3 (`spec/core.md`): `function` and `choice` keywords, typed values, `maybe`, failure handling with `try`, `otherwise` and `attempt`, exhaustive `match`, tasks and channels, and the `anything` type. Compiled to Rust
+- Programs (`function`, `choice`, `data`, and `main`, with no screens, chats, or components) compile through Blood to native code. `clear emit` prints the generated Blood. Product apps still compile through Rust
+- Core language, draft for v0.3 (`spec/core.md`): `function` and `choice` keywords, typed values, `maybe`, failure handling with `try`, `otherwise` and `attempt`, exhaustive `match`, tasks and channels, and the `anything` type. Programs compile through Blood; product apps compile the same core through Rust
 - Functions with plain inputs are exposed as MCP tools
 - Examples `shapes.clear` and `workers.clear`
 
