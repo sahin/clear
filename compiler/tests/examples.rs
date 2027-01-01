@@ -51,6 +51,13 @@ fn emits_blood_for_a_program() {
 }
 
 #[test]
+fn wasm_is_for_programs() {
+    let (ok, out) = clear(&["build", &example("crm.clear"), "--target", "wasm"]);
+    assert!(!ok, "{out}");
+    assert!(out.contains("WebAssembly is for a program"), "{out}");
+}
+
+#[test]
 fn emits_typed_rust() {
     let (ok, rust) = clear(&["emit", &example("crm.clear")]);
     assert!(ok);
@@ -170,6 +177,33 @@ fn programs_run_and_print_what_they_should() {
     let run = |file: &str| {
         let out = dir.join(file);
         clear(&["run", &example(file), "--out", &out.to_string_lossy()])
+    };
+    let (ok, out) = run("shapes.clear");
+    assert!(ok, "{out}");
+    assert_eq!(out, "a small circle with radius 2\na large rectangle with width 30, height 4\npoint, which has no area\nTotal area: 132.56636\nFrom bad input: point\nCould not build the square. A side cannot be negative: -3\nThere is no shape at position 10\n");
+    let (ok, out) = run("workers.clear");
+    assert!(ok, "{out}");
+    assert!(out.starts_with("Six orders, with tax: 252\nSums: 10 and 60\n{cat: 1, mat: 1}\nIzmir: 18 degrees, country not given\n"), "{out}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+fn wasm_ready() -> bool {
+    let wasmtime = Command::new("wasmtime").arg("--version").output().map(|o| o.status.success()).unwrap_or(false)
+        || std::env::var_os("HOME").is_some_and(|home| std::path::PathBuf::from(home).join(".wasmtime/bin/wasmtime").exists());
+    let wasm_ld = Command::new("wasm-ld").arg("--version").output().map(|o| o.status.success()).unwrap_or(false);
+    wasmtime && wasm_ld
+}
+
+/// Same programs as native, compiled to WebAssembly. Skipped when wasm-ld or wasmtime is missing.
+#[test]
+fn programs_run_as_webassembly() {
+    if !wasm_ready() {
+        return;
+    }
+    let dir = std::env::temp_dir().join(format!("clear-wasm-{}", std::process::id()));
+    let run = |file: &str| {
+        let out = dir.join(file);
+        clear(&["run", &example(file), "--target", "wasm", "--out", &out.to_string_lossy()])
     };
     let (ok, out) = run("shapes.clear");
     assert!(ok, "{out}");

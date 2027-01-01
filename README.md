@@ -44,7 +44,7 @@ Created by [Sahin](https://github.com/sahin) at [Lovie](https://lovie.com) — a
 
 ## Status
 
-Clear is early. The specification is a draft, and a first compiler exists. A file that is only a program compiles through [Blood](https://github.com/anomalyco/blood) to native code. A product with screens, chats, or components still compiles through Rust, so the web interface and MCP server stay as they are. The other keywords are specified and not compiled yet.
+Clear is early. The specification is a draft, and a first compiler exists. A file that is only a program compiles through [Blood](https://github.com/anomalyco/blood) to native code, or to WebAssembly with `--target wasm`. A product with screens, chats, or components still compiles through Rust, so the web interface and MCP server stay as they are. The other keywords are specified and not compiled yet.
 
 | Artifact | Status |
 |----------|--------|
@@ -52,7 +52,7 @@ Clear is early. The specification is a draft, and a first compiler exists. A fil
 | Examples | 12 use cases (see `examples/`) |
 | Interface layer | Draft for v0.2 (see `spec/interface.md`) |
 | Website | Live at [sahin.io/clear](https://sahin.io/clear). Rebuilt version in `website/`, not yet deployed |
-| Compiler (`compiler/`) | Programs compile through Blood to native code. Products with `data`, `component`, dashboard `screen`, and `chat` compile through Rust |
+| Compiler (`compiler/`) | Programs compile through Blood to native code or WebAssembly. Products with `data`, `component`, dashboard `screen`, and `chat` compile through Rust |
 | Core language | Draft for v0.3 (see `spec/core.md`). No modules or standard library yet |
 | Compiled app | Web interface and MCP server in one binary |
 | `flow`, `rule`, `skill` | Not compiled. Handed to the generated agent as instructions |
@@ -120,7 +120,11 @@ function main
 ```sh
 clear run examples/shapes.clear
 clear run examples/workers.clear
+clear run examples/shapes.clear --target wasm
+clear run examples/workers.clear --target wasm
 ```
+
+WebAssembly needs `wasm-ld` to link and [wasmtime](https://wasmtime.dev) to run. On WebAssembly, tasks take turns on one thread: a `start` is queued, and the work runs when a `wait for` or a receive needs it.
 
 ## Quick Look
 
