@@ -6,6 +6,7 @@
 use crate::lang::*;
 use crate::model::{self, Model};
 use crate::types::Symbols;
+use std::cell::RefCell;
 use std::fmt::Write;
 
 fn pascal(s: &str) -> String {
@@ -94,6 +95,7 @@ struct Emitter<'a> {
     model: &'a Model,
     fails: bool,
     out: String,
+    sites: RefCell<Vec<String>>,
 }
 
 impl<'a> Emitter<'a> {
@@ -140,7 +142,7 @@ impl<'a> Emitter<'a> {
             }
             Kind::EmptyList(t) => format!("Vec.new<{}>()", blood_type(t)),
             Kind::EmptyMap(k, v) => format!("std.BTreeMap.new<{}, {}>()", blood_type(k), blood_type(v)),
-            Kind::NewChannel(t) => format!("chan_new<{}>()", blood_type(t)),
+            Kind::NewChannel(t) => format!("chan_new<{}>(clear_later)", blood_type(t)),
             Kind::Name(name, args) => self.name(name, args.as_deref().unwrap_or(&[])),
             Kind::Field(inner, field) => match &inner.ty {
                 Ty::Record(_) => format!("{}.{}.clone()", self.place(inner), field),
@@ -282,32 +284,38 @@ impl<'a> Emitter<'a> {
     }
 
     fn start(&self, call: &Expr) -> String {
-        let Kind::Name(name, args) = &call.kind else { return "job_new<()>()".into() };
-        let Some(sig) = self.sym.functions.get(name) else { return "job_new<()>()".into() };
+        let Kind::Name(name, args) = &call.kind else { return "job_new<()>(clear_later)".into() };
+        let Some(sig) = self.sym.functions.get(name) else { return "job_new<()>(clear_later)".into() };
+        let site = self.sites.borrow().len();
         let mut setup = String::new();
+        let mut packed = String::from("let packed = Vec.new<u64>()\n    ");
+        let mut snapped = String::new();
         let mut passed = Vec::new();
         for (i, (pname, ty)) in sig.params.iter().enumerate() {
             let value = args.as_deref().unwrap_or(&[]).iter().find(|(l, _)| l == pname).map(|(_, v)| self.expr(v)).unwrap_or_default();
-            // Fork snapshots plain numbers. Every other value is boxed and rebuilt inside the task.
-            if matches!(ty, Ty::Int | Ty::Float | Ty::Bool) {
-                let _ = write!(setup, "let a{i} = {value}\n    ");
-                passed.push(format!("a{i}"));
+            // Every argument is boxed so the same runner can start the job on a thread or from the queue.
+            let stored = if matches!(ty, Ty::Int | Ty::Float | Ty::Bool) {
+                format!("stash({value})")
             } else {
-                let _ = write!(setup, "let a{i} = stash(move {value})\n    ");
-                passed.push(format!("snap<{}>(a{i})", blood_type(ty)));
-            }
+                format!("stash(move {value})")
+            };
+            let _ = write!(setup, "let a{i} = {stored}\n    ");
+            let _ = write!(packed, "packed.push(a{i})\n    ");
+            let _ = write!(snapped, "    let a{i} = snap<{}>(args.get_cloned({i}u64) ?? 0u64)\n", blood_type(ty));
+            passed.push(format!("a{i}"));
         }
         let gives = blood_type(&sig.gives);
-        let job = format!("job_new<{gives}>()");
+        let job = format!("job_new<{gives}>(clear_later)");
         let call = format!("{}({})", func(name), passed.join(", "));
         let body = if sig.can_fail {
-            format!("match (try {{ {call}? }}) {{\n        .Ok(v) => job_ok(Job {{ id: started_id }}, v)\n        .Err(e) => job_fail<{gives}>(Job {{ id: started_id }}, e.message)\n    }}")
+            format!("match (try {{ {call}? }}) {{\n        .Ok(v) => job_ok(Job {{ id: job, later: 0u64 }}, v)\n        .Err(e) => job_fail<{gives}>(Job {{ id: job, later: 0u64 }}, e.message)\n    }}")
         } else if sig.gives == Ty::Nothing {
-            format!("{call}\n        job_ok(Job {{ id: started_id }}, ())")
+            format!("{call}\n        job_ok(Job {{ id: job, later: 0u64 }}, ())")
         } else {
-            format!("job_ok(Job {{ id: started_id }}, {call})")
+            format!("job_ok(Job {{ id: job, later: 0u64 }}, {call})")
         };
-        format!("{{\n    {setup}\n    let started = {job}\n    let started_id = started.id\n    clear_forks.push_linear(fork {{\n        {body}\n    }})\n    started\n}}")
+        self.sites.borrow_mut().push(format!("    if site == {site}u64 {{\n{snapped}        {body}\n        return\n    }}\n"));
+        format!("{{\n    {setup}{packed}    let started = {job}\n    let started_id = started.id\n    let packed_id = stash(move packed)\n    if std.os.target() is .Wasm {{\n        later_add(clear_later, started_id, {site}u64, snap<Vec<u64>>(packed_id))\n    }} else {{\n        clear_forks.push_linear(fork {{\n            clear_run_one(started_id, {site}u64, snap<Vec<u64>>(packed_id))\n        }})\n    }}\n    started\n}}")
     }
 
     fn place(&self, e: &Expr) -> String {
@@ -591,27 +599,21 @@ pub fn blood(model: &Model, sym: &Symbols, functions: &[Function], choices: &[Ch
         let _ = writeln!(o, "}}\n");
     }
 
-    let uses_tasks = functions.iter().any(|f| starts_task(&f.body));
-
     for f in functions {
         let params: Vec<String> = f.params.iter().map(|(n, t)| format!("{}: {}", var(n), blood_type(t))).collect();
-        let mut needs = vec!["std.sys.Stdio"];
-        if uses_tasks {
-            needs.push("std.tasks.Tasks");
-        }
         let fails = if f.can_fail { " fails { Problem }" } else { "" };
         let ret = result_type(&f.gives, f.can_fail);
         if f.name == "main" {
             continue;
         }
-        let _ = writeln!(o, "pub fn {}({}) -> {ret} needs {{ {} }}{fails} {{", func(&f.name), params.join(", "), needs.join(", "));
+        let _ = writeln!(o, "pub fn {}({}) -> {ret} needs {{ std.sys.Stdio, std.tasks.Tasks }}{fails} {{", func(&f.name), params.join(", "));
         // Parameters arrive borrowed. Copy them so the body can treat every name as its own value.
         for (n, t) in &f.params {
             if !matches!(t, Ty::Int | Ty::Float | Ty::Bool | Ty::Channel(_) | Ty::Task(_, _)) {
                 let _ = writeln!(o, "    let {} = {}.clone()", var(n), var(n));
             }
         }
-        let mut e = Emitter { sym, model, fails: f.can_fail, out: String::new() };
+        let mut e = Emitter { sym, model, fails: f.can_fail, out: String::new(), sites: RefCell::new(Vec::new()) };
         e.block(&f.body, 1);
         o.push_str(&e.out);
         match &f.gives {
@@ -623,36 +625,61 @@ pub fn blood(model: &Model, sym: &Symbols, functions: &[Function], choices: &[Ch
 
     o.push_str("fn stop_value<T: std.Clone>() -> T {\n    let empty: Vec<T> = []\n    empty[0].clone()\n}\n\n");
 
-    let _ = writeln!(o, "pub fn main() -> u8 needs {{ std.sys.Stdio }} {{");
-    if uses_tasks {
-        o.push_str("    provide { std.tasks.PoolTasks } {\n        scope {\n            let clear_forks = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()\n");
+    let main_fn = functions.iter().find(|f| f.name == "main");
+    let mut main_emitter = main_fn.map(|f| Emitter { sym, model, fails: f.can_fail, out: String::new(), sites: RefCell::new(Vec::new()) });
+    if let (Some(f), Some(e)) = (main_fn, main_emitter.as_mut()) {
+        e.block(&f.body, 3 + if f.can_fail { 1 } else { 0 });
     }
-    match functions.iter().find(|f| f.name == "main") {
+    let sites = main_emitter.as_ref().map(|e| e.sites.borrow().clone()).unwrap_or_default();
+    let main_body = main_emitter.map(|e| e.out).unwrap_or_default();
+
+    let _ = writeln!(o, "fn clear_run_one(job: u64, site: u64, args: Vec<u64>) needs {{ std.sys.Stdio, std.tasks.Tasks }} {{");
+    o.push_str("    let _ = args\n");
+    o.push_str("    let _ = job\n");
+    o.push_str("    let _ = site\n");
+    for site in &sites {
+        o.push_str(site);
+    }
+    o.push_str("}\n\n");
+    o.push_str("fn clear_pump(later: u64) -> bool needs { std.sys.Stdio, std.tasks.Tasks } {\n");
+    o.push_str("    let ran = false\n");
+    o.push_str("    loop {\n");
+    o.push_str("        match later_take(later) {\n");
+    o.push_str("            .Some(item) => {\n");
+    o.push_str("                clear_run_one(item.job, item.site, item.args.clone())\n");
+    o.push_str("                ran = true\n");
+    o.push_str("            }\n");
+    o.push_str("            .None => return ran\n");
+    o.push_str("        }\n");
+    o.push_str("    }\n");
+    o.push_str("    ran\n");
+    o.push_str("}\n\n");
+
+    let _ = writeln!(o, "pub fn main() -> u8 needs {{ std.sys.Stdio }} {{");
+    o.push_str("    let clear_later = later_boot()\n");
+    o.push_str("    provide { std.tasks.PoolTasks } {\n        scope {\n            let clear_forks = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()\n");
+    match main_fn {
         Some(f) => {
-            let pad = if uses_tasks { 3 } else { 1 };
             if f.can_fail {
-                let _ = writeln!(o, "{}let outcome = try {{", "    ".repeat(pad));
+                o.push_str("            let outcome = try {\n");
             }
-            let mut e = Emitter { sym, model, fails: f.can_fail, out: String::new() };
-            e.block(&f.body, pad + if f.can_fail { 1 } else { 0 });
-            o.push_str(&e.out);
+            o.push_str(&main_body);
             if f.can_fail {
-                let _ = writeln!(o, "{}()", "    ".repeat(pad + 1));
-                let _ = writeln!(o, "{}}}", "    ".repeat(pad));
-                let _ = writeln!(o, "{}match outcome {{", "    ".repeat(pad));
-                let _ = writeln!(o, "{}    .Ok(_) => {{}}", "    ".repeat(pad));
-                let _ = writeln!(o, "{}    .Err(problem) => {{", "    ".repeat(pad));
-                let _ = writeln!(o, "{}        say(\"Failed: ${{problem.message}}\")", "    ".repeat(pad));
-                let _ = writeln!(o, "{}        return 1u8", "    ".repeat(pad));
-                let _ = writeln!(o, "{}    }}", "    ".repeat(pad));
-                let _ = writeln!(o, "{}}}", "    ".repeat(pad));
+                o.push_str("                ()\n");
+                o.push_str("            }\n");
+                o.push_str("            match outcome {\n");
+                o.push_str("                .Ok(_) => {}\n");
+                o.push_str("                .Err(problem) => {\n");
+                o.push_str("                    say(\"Failed: ${problem.message}\")\n");
+                o.push_str("                    return 1u8\n");
+                o.push_str("                }\n");
+                o.push_str("            }\n");
             }
         }
         None => {}
     }
-    if uses_tasks {
-        o.push_str("            std.Vec.drain_with(move clear_forks) { move t => t.join_ok() }\n        }\n    }\n");
-    }
+    o.push_str("            let _ = clear_pump(clear_later)\n");
+    o.push_str("            std.Vec.drain_with(move clear_forks) { move t => t.join_ok() }\n        }\n    }\n");
     o.push_str("    0u8\n");
     o.push_str("}\n");
     o

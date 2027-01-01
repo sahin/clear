@@ -3,6 +3,8 @@
 //!   clear check <file.clear>          find every problem, write nothing
 //!   clear emit  <file.clear>          print the generated Blood or Rust
 //!   clear build <file.clear>          compile the file to a native binary
+//!   clear build <file.clear> --target wasm
+//!                                     compile a program to WebAssembly
 //!   clear run   <file.clear>          build, then start the program or app
 //!
 //! A file that is only a program (functions, choices, data, and a `main`) compiles
@@ -121,8 +123,35 @@ fn blood_bin() -> PathBuf {
     PathBuf::from("blood")
 }
 
-/// Writes a Blood package and compiles it. Returns the path of the binary.
-fn build_blood(path: &Path, c: &Compiled, out: Option<PathBuf>, quiet: bool) -> Result<PathBuf, i32> {
+fn wasmtime_bin() -> PathBuf {
+    if let Ok(path) = std::env::var("WASMTIME") {
+        return PathBuf::from(path);
+    }
+    if Command::new("wasmtime").arg("--version").output().map(|o| o.status.success()).unwrap_or(false) {
+        return PathBuf::from("wasmtime");
+    }
+    if let Some(home) = std::env::var_os("HOME") {
+        let candidate = PathBuf::from(home).join(".wasmtime/bin/wasmtime");
+        if candidate.exists() {
+            return candidate;
+        }
+    }
+    PathBuf::from("wasmtime")
+}
+
+fn wants_wasm(target: Option<&str>) -> Result<bool, i32> {
+    match target {
+        None | Some("native") => Ok(false),
+        Some("wasm" | "wasm32" | "wasi" | "wasip1" | "wasm32-wasip1") => Ok(true),
+        Some(other) => {
+            eprintln!("Unknown target \"{other}\". Use \"native\" or \"wasm\".");
+            Err(2)
+        }
+    }
+}
+
+/// Writes a Blood package and compiles it. Returns the path of the binary or the `.wasm` module.
+fn build_blood(path: &Path, c: &Compiled, out: Option<PathBuf>, quiet: bool, wasm: bool) -> Result<PathBuf, i32> {
     let slug = gen::slug(&c.model.ident);
     let dir = out.unwrap_or_else(|| path.parent().unwrap_or(Path::new(".")).join("build").join(&slug));
     let source = c.blood.as_ref().expect("program");
@@ -132,18 +161,24 @@ fn build_blood(path: &Path, c: &Compiled, out: Option<PathBuf>, quiet: bool) -> 
     if !quiet {
         report(c);
         println!("  Blood written to {}", dir.join("main.blood").display());
-        println!("  Compiling...");
+        println!("  Compiling{}...", if wasm { " to WebAssembly" } else { "" });
     }
     let blood = blood_bin();
+    let wasm_out = dir.join(format!("{slug}.wasm"));
+    let mut cmd = Command::new(&blood);
+    cmd.arg("build").current_dir(&dir);
+    if wasm {
+        cmd.args(["--target", "wasm32-wasip1", "-o"]).arg(&wasm_out);
+    }
     let built = if quiet {
-        Command::new(&blood).args(["build"]).current_dir(&dir).output().map(|o| {
+        cmd.output().map(|o| {
             if !o.status.success() {
                 eprint!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
             }
             o.status
         })
     } else {
-        Command::new(&blood).args(["build"]).current_dir(&dir).status()
+        cmd.status()
     };
     match built {
         Ok(s) if s.success() => {}
@@ -156,17 +191,21 @@ fn build_blood(path: &Path, c: &Compiled, out: Option<PathBuf>, quiet: bool) -> 
             return Err(3);
         }
     }
-    let named = dir.join(slug.replace('-', "_"));
-    let bin = if dir.join("clear").exists() {
-        dir.join("clear")
-    } else if named.exists() {
-        named
+    let bin = if wasm {
+        wasm_out
     } else {
-        dir.join(&slug)
+        let named = dir.join(slug.replace('-', "_"));
+        if dir.join("clear").exists() {
+            dir.join("clear")
+        } else if named.exists() {
+            named
+        } else {
+            dir.join(&slug)
+        }
     };
     let bin = bin.canonicalize().unwrap_or(bin);
     if !quiet {
-        println!("  Binary:  {}", bin.display());
+        println!("  {}:  {}", if wasm { "Module" } else { "Binary" }, bin.display());
     }
     Ok(bin)
 }
@@ -219,17 +258,21 @@ fn build_rust(path: &Path, c: &Compiled, out: Option<PathBuf>, quiet: bool) -> R
     Ok(bin)
 }
 
-fn build(path: &Path, out: Option<PathBuf>, quiet: bool) -> Result<PathBuf, i32> {
+fn build(path: &Path, out: Option<PathBuf>, quiet: bool, wasm: bool) -> Result<PathBuf, i32> {
     let c = compile(path)?;
+    if wasm && c.blood.is_none() {
+        eprintln!("WebAssembly is for a program: functions, choices, data, and main. This file is a product app, so it compiles through Rust.");
+        return Err(2);
+    }
     if c.blood.is_some() {
-        build_blood(path, &c, out, quiet)
+        build_blood(path, &c, out, quiet, wasm)
     } else {
         build_rust(path, &c, out, quiet)
     }
 }
 
 fn usage() -> ! {
-    eprintln!("clear: structured English to native code\n\n  clear check <file.clear>               find every problem, write nothing\n  clear emit  <file.clear>               print the generated Blood or Rust\n  clear build <file.clear> [--out DIR]   compile a native binary\n  clear run   <file.clear> [--port N]    build, then start the program or app\n  clear mcp   <file.clear>               build, then serve the app's tools over MCP (stdio)");
+    eprintln!("clear: structured English to native code\n\n  clear check <file.clear>                         find every problem, write nothing\n  clear emit  <file.clear>                         print the generated Blood or Rust\n  clear build <file.clear> [--out DIR] [--target T] compile a native binary, or WebAssembly with --target wasm\n  clear run   <file.clear> [--port N] [--target T]  build, then start the program or app\n  clear mcp   <file.clear>                         build, then serve the app's tools over MCP (stdio)");
     exit(2)
 }
 
@@ -243,6 +286,10 @@ fn main() {
     };
     let Some(file) = rest.iter().find(|a| !a.starts_with("--") && a.ends_with(".clear")).map(PathBuf::from) else { usage() };
     let flag = |name: &str| rest.iter().position(|a| a == name).and_then(|i| rest.get(i + 1)).cloned();
+    let wasm = match wants_wasm(flag("--target").as_deref()) {
+        Ok(v) => v,
+        Err(code) => exit(code),
+    };
 
     let code = match cmd {
         "check" => compile(&file).map(|c| {
@@ -256,7 +303,7 @@ fn main() {
                 print!("{}", c.rust);
             }
         }),
-        "build" => build(&file, flag("--out").map(PathBuf::from), false).map(|_| ()),
+        "build" => build(&file, flag("--out").map(PathBuf::from), false, wasm).map(|_| ()),
         "run" | "mcp" => {
             // A file that is only a program prints its own output, so the build stays quiet.
             let compiled = compile(&file);
@@ -266,12 +313,26 @@ fn main() {
                     eprintln!("This file is a program, not an app. Run it with \"clear run\".");
                     return Err(2);
                 }
+                if wasm && !program {
+                    eprintln!("WebAssembly is for a program: functions, choices, data, and main. This file is a product app, so it compiles through Rust.");
+                    return Err(2);
+                }
+                if wasm && cmd == "mcp" {
+                    eprintln!("WebAssembly runs a program. MCP is for a product app.");
+                    return Err(2);
+                }
                 let bin = if program {
-                    build_blood(&file, &c, flag("--out").map(PathBuf::from), cmd == "mcp" || program)?
+                    build_blood(&file, &c, flag("--out").map(PathBuf::from), cmd == "mcp" || program, wasm)?
                 } else {
                     build_rust(&file, &c, flag("--out").map(PathBuf::from), cmd == "mcp" || program)?
                 };
-                let mut app = Command::new(&bin);
+                let mut app = if wasm {
+                    let mut run = Command::new(wasmtime_bin());
+                    run.arg(&bin);
+                    run
+                } else {
+                    Command::new(&bin)
+                };
                 if cmd == "mcp" {
                     app.arg("mcp");
                 } else if program {
@@ -285,7 +346,11 @@ fn main() {
                 // The app keeps its data next to the .clear file.
                 app.current_dir(file.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new(".")));
                 app.status().map(|s| exit(s.code().unwrap_or(0))).map_err(|e| {
-                    eprintln!("Cannot start {}: {e}", bin.display());
+                    if wasm {
+                        eprintln!("Cannot start wasmtime ({e}). Install it to run a WebAssembly module: https://wasmtime.dev");
+                    } else {
+                        eprintln!("Cannot start {}: {e}", bin.display());
+                    }
                     3
                 })
             })

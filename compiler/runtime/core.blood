@@ -267,10 +267,10 @@ pub fn to_any_map<V: std.Clone>(x: std.BTreeMap<str, V>, f: V -> std.json.Value)
 // ---------- Copyable handles ----------
 
 @derive(Copy)
-pub struct Chan { id: u64 }
+pub struct Chan { id: u64, later: u64 }
 
 @derive(Copy)
-pub struct Job { id: u64 }
+pub struct Job { id: u64, later: u64 }
 
 pub struct ChanState<T> {
     lock: std.sync.Atomic<u32>
@@ -286,14 +286,14 @@ pub struct JobState<T> {
     value: Option<T>
 }
 
-pub fn chan_new<T: std.Portable + std.Storable>() -> Chan {
+pub fn chan_new<T: std.Portable + std.Storable>(later: u64) -> Chan {
     let state = ChanState<T> {
         lock: std.sync.Atomic.new(0u32)
         queue: std.VecDeque.new()
         closed: false
         wait: std.sync.WaitFlag.new()
     }
-    Chan { id: std.hot.box_new_shared(move state) }
+    Chan { id: std.hot.box_new_shared(move state), later: later }
 }
 
 pub fn chan_send<T: std.Portable + std.Storable + std.Clone>(ch: Chan, item: T) needs { std.sys.Stdio } {
@@ -316,7 +316,7 @@ pub fn chan_send<T: std.Portable + std.Storable + std.Clone>(ch: Chan, item: T) 
     }
 }
 
-pub fn chan_recv<T: std.Portable + std.Storable + std.Clone>(ch: Chan) -> Option<T> {
+pub fn chan_recv<T: std.Portable + std.Storable + std.Clone>(ch: Chan) -> Option<T> needs { std.sys.Stdio, std.tasks.Tasks } {
     loop {
         let step = std.hot.try_with_box_mut<ChanState<T>, Option<Option<T>>>(ch.id) { mut s =>
             let got = s.queue.pop_front()
@@ -330,6 +330,11 @@ pub fn chan_recv<T: std.Portable + std.Storable + std.Clone>(ch: Chan) -> Option
         }
         if step is .Some(.Some(got)) {
             return got
+        }
+        // On WebAssembly, tasks run in turn. A receive that needs a later task
+        // would wait forever, so queued work runs here before waiting again.
+        if clear_pump(ch.later) {
+            continue
         }
         let _ = std.hot.try_with_box<ChanState<T>, bool>(ch.id) { s => s.wait.wait_timeout(1_000_000u64) }
     }
@@ -369,14 +374,14 @@ pub fn stash<T: std.Portable + std.Storable>(move value: T) -> u64 {
     std.hot.box_new_shared(move value)
 }
 
-pub fn job_new<T: std.Portable + std.Storable>() -> Job {
+pub fn job_new<T: std.Portable + std.Storable>(later: u64) -> Job {
     let state = JobState<T> {
         done: std.sync.WaitFlag.new()
         failed: false
         problem: ""
         value: .None
     }
-    Job { id: std.hot.box_new_shared(move state) }
+    Job { id: std.hot.box_new_shared(move state), later: later }
 }
 
 pub fn job_ok<T: std.Portable + std.Storable + std.Clone>(job: Job, value: T) {
@@ -406,11 +411,14 @@ pub fn job_fail<T: std.Portable + std.Storable>(job: Job, message: str) {
     }
 }
 
-fn job_done<T: std.Portable + std.Storable>(job: Job) -> bool {
+fn job_done<T: std.Portable + std.Storable>(job: Job) -> bool needs { std.sys.Stdio, std.tasks.Tasks } {
     loop {
         let done = std.hot.try_with_box<JobState<T>, bool>(job.id) { s => s.done.is_set() }
         if done is .Some(true) {
             return true
+        }
+        if clear_pump(job.later) {
+            continue
         }
         let _ = std.hot.try_with_box<JobState<T>, bool>(job.id) { s => s.done.wait_timeout(1_000_000u64) }
     }
@@ -451,7 +459,7 @@ fn job_take_value<T: std.Portable + std.Storable + std.Clone>(job: Job) -> Optio
     }
 }
 
-pub fn job_wait<T: std.Portable + std.Storable + std.Clone>(job: Job) -> T needs { std.sys.Stdio } {
+pub fn job_wait<T: std.Portable + std.Storable + std.Clone>(job: Job) -> T needs { std.sys.Stdio, std.tasks.Tasks } {
     let _ = job_done<T>(job)
     if job_failed<T>(job) {
         return stop(job_problem<T>(job))
@@ -462,7 +470,7 @@ pub fn job_wait<T: std.Portable + std.Storable + std.Clone>(job: Job) -> T needs
     }
 }
 
-pub fn job_wait_result<T: std.Portable + std.Storable + std.Clone>(job: Job) -> T needs { std.sys.Stdio } fails { Problem } {
+pub fn job_wait_result<T: std.Portable + std.Storable + std.Clone>(job: Job) -> T needs { std.sys.Stdio, std.tasks.Tasks } fails { Problem } {
     let _ = job_done<T>(job)
     if job_failed<T>(job) {
         fail Problem { message: job_problem<T>(job) }
@@ -470,5 +478,51 @@ pub fn job_wait_result<T: std.Portable + std.Storable + std.Clone>(job: Job) -> 
     match job_take_value<T>(job) {
         .Some(v) => v
         .None => stop("This task was already waited for. A task gives its result once.")
+    }
+}
+
+// ---------- Work queued for a single thread ----------
+// Native builds fork at once. WebAssembly has one thread, so `start` stores the
+// job here and `clear_pump` runs it when a wait or a receive needs progress.
+
+pub struct LaterItem {
+    job: u64
+    site: u64
+    args: Vec<u64>
+}
+
+pub struct LaterState {
+    lock: std.sync.Atomic<u32>
+    queue: std.VecDeque<LaterItem>
+}
+
+pub fn later_boot() -> u64 {
+    let state = LaterState {
+        lock: std.sync.Atomic.new(0u32)
+        queue: std.VecDeque.new()
+    }
+    std.hot.box_new_shared(move state)
+}
+
+pub fn later_add(later: u64, job: u64, site: u64, args: Vec<u64>) {
+    loop {
+        let added = std.hot.try_with_box_mut<LaterState, bool>(later) { mut s =>
+            s.queue.push_back(LaterItem { job: job, site: site, args: args.clone() })
+            true
+        }
+        if added is .Some(_) {
+            return
+        }
+    }
+}
+
+pub fn later_take(later: u64) -> Option<LaterItem> {
+    loop {
+        let taken = std.hot.try_with_box_mut<LaterState, Option<LaterItem>>(later) { mut s =>
+            s.queue.pop_front()
+        }
+        if taken is .Some(item) {
+            return item
+        }
     }
 }
