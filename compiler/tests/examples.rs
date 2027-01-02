@@ -51,6 +51,20 @@ fn emits_blood_for_a_program() {
 }
 
 #[test]
+fn programs_emit_assembly_through_blood() {
+    if Command::new("clang").arg("--version").output().map(|o| !o.status.success()).unwrap_or(true) {
+        return;
+    }
+    let dir = std::env::temp_dir().join(format!("clear-asm-{}", std::process::id()));
+    let (ok, out) = clear(&["build", &example("shapes.clear"), "--emit", "asm", "--out", &dir.to_string_lossy()]);
+    assert!(ok, "{out}");
+    let asm = std::fs::read_to_string(dir.join("shapes.s")).expect("shapes.s");
+    assert!(asm.contains("f_area"), "assembly should contain the area function");
+    assert!(asm.contains("Total area:"), "assembly should contain the program text");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn wasm_is_for_programs() {
     let (ok, out) = clear(&["build", &example("crm.clear"), "--target", "wasm"]);
     assert!(!ok, "{out}");

@@ -44,7 +44,7 @@ Created by [Sahin](https://github.com/sahin) at [Lovie](https://lovie.com) — a
 
 ## Status
 
-Clear is early. The specification is a draft, and a first compiler exists. A file that is only a program compiles through [Blood](https://github.com/anomalyco/blood) to native code, or to WebAssembly with `--target wasm`. A product with screens, chats, or components still compiles through Rust, so the web interface and MCP server stay as they are. The other keywords are specified and not compiled yet.
+Clear is early. The specification is a draft, and a first compiler exists. A file that is only a program compiles through [Blood](https://github.com/anomalyco/blood) to LLVM IR, then assembly and native code, or to WebAssembly with `--target wasm`. A product with screens, chats, or components still compiles through Rust, so the web interface and MCP server stay as they are. `--emit asm` writes the assembly for either path. The other keywords are specified and not compiled yet.
 
 | Artifact | Status |
 |----------|--------|
@@ -52,7 +52,7 @@ Clear is early. The specification is a draft, and a first compiler exists. A fil
 | Examples | 12 use cases (see `examples/`) |
 | Interface layer | Draft for v0.2 (see `spec/interface.md`) |
 | Website | Live at [sahin.io/clear](https://sahin.io/clear). Rebuilt version in `website/`, not yet deployed |
-| Compiler (`compiler/`) | Programs compile through Blood to native code or WebAssembly. Products with `data`, `component`, dashboard `screen`, and `chat` compile through Rust |
+| Compiler (`compiler/`) | Programs compile through Blood to assembly and native code, or to WebAssembly. Products with `data`, `component`, dashboard `screen`, and `chat` compile through Rust, and can emit that Rust as assembly |
 | Core language | Draft for v0.3 (see `spec/core.md`). No modules or standard library yet |
 | Compiled app | Web interface and MCP server in one binary |
 | `flow`, `rule`, `skill` | Not compiled. Handed to the generated agent as instructions |
@@ -62,7 +62,7 @@ Clear is early. The specification is a draft, and a first compiler exists. A fil
 
 ## Try It
 
-You need a [Rust toolchain](https://rustup.rs). Programs also need [Blood](https://github.com/anomalyco/blood).
+You need a [Rust toolchain](https://rustup.rs). Programs also need [Blood](https://github.com/anomalyco/blood). Writing assembly needs Clang.
 
 ```sh
 cargo install --path compiler
@@ -75,11 +75,13 @@ That compiles the file to Rust, builds a native binary, and starts it at http://
 clear check examples/crm.clear   # find every problem, write nothing
 clear emit  examples/crm.clear   # print the generated Rust
 clear emit  examples/shapes.clear # print the generated Blood
+clear build examples/shapes.clear --emit asm  # Blood, then LLVM IR, then assembly
+clear build examples/crm.clear --emit asm     # Rust, then assembly
 ```
 
 A file that starts with `#!/usr/bin/env clear` can be made executable and run directly: `./examples/crm.clear`.
 
-A program is a file with a `main` function and no screens, chats, or components. The compiler turns that file into Blood, and Blood turns the Blood into native code. What the compiler cannot yet turn into running code, such as the steps of a `flow`, it lists and hands to the agent as instructions. See [spec/execution.md](spec/execution.md).
+A program is a file with a `main` function and no screens, chats, or components. The compiler turns that file into Blood. Blood turns the Blood into LLVM IR, and Clang turns the IR into assembly and native code. What the compiler cannot yet turn into running code, such as the steps of a `flow`, it lists and hands to the agent as instructions. See [spec/execution.md](spec/execution.md).
 
 ## The Core Language (Draft for v0.3)
 
@@ -122,6 +124,7 @@ clear run examples/shapes.clear
 clear run examples/workers.clear
 clear run examples/shapes.clear --target wasm
 clear run examples/workers.clear --target wasm
+clear build examples/shapes.clear --emit asm
 ```
 
 WebAssembly needs `wasm-ld` to link and [wasmtime](https://wasmtime.dev) to run. On WebAssembly, tasks take turns on one thread: a `start` is queued, and the work runs when a `wait for` or a receive needs it.

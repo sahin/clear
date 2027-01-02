@@ -2,14 +2,19 @@
 //!
 //!   clear check <file.clear>          find every problem, write nothing
 //!   clear emit  <file.clear>          print the generated Blood or Rust
+//!   clear emit  <file.clear> --emit asm
+//!                                     write assembly: Blood for a program, Rust for an app
 //!   clear build <file.clear>          compile the file to a native binary
+//!   clear build <file.clear> --emit asm
+//!                                     also write the assembly
 //!   clear build <file.clear> --target wasm
 //!                                     compile a program to WebAssembly
 //!   clear run   <file.clear>          build, then start the program or app
 //!
 //! A file that is only a program (functions, choices, data, and a `main`) compiles
-//! through Blood to native code. A product with screens, chats, or components still
-//! compiles through Rust, so the web interface and MCP server stay as they are.
+//! through Blood, then LLVM IR, then assembly and native code. A product with screens,
+//! chats, or components still compiles through Rust, so the web interface and MCP
+//! server stay as they are. That Rust can also be emitted as assembly.
 
 mod blood;
 mod emit;
@@ -150,8 +155,142 @@ fn wants_wasm(target: Option<&str>) -> Result<bool, i32> {
     }
 }
 
+fn wants_asm(emit: Option<&str>) -> Result<bool, i32> {
+    match emit {
+        None => Ok(false),
+        Some("asm" | "assembly" | "s") => Ok(true),
+        Some(other) => {
+            eprintln!("Unknown emit \"{other}\". Use \"asm\".");
+            Err(2)
+        }
+    }
+}
+
+fn clang_bin() -> PathBuf {
+    if let Ok(path) = std::env::var("CLANG") {
+        return PathBuf::from(path);
+    }
+    for name in ["clang", "clang-18"] {
+        if Command::new(name).arg("--version").output().map(|o| o.status.success()).unwrap_or(false) {
+            return PathBuf::from(name);
+        }
+    }
+    PathBuf::from("clang")
+}
+
+fn run_ok(cmd: &mut Command, quiet: bool, fail: &str) -> Result<(), i32> {
+    let built = if quiet {
+        cmd.output().map(|o| {
+            if !o.status.success() {
+                eprint!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
+            }
+            o.status
+        })
+    } else {
+        cmd.status()
+    };
+    match built {
+        Ok(s) if s.success() => Ok(()),
+        Ok(_) => {
+            eprintln!("{fail}");
+            Err(3)
+        }
+        Err(e) => {
+            eprintln!("{fail} ({e})");
+            Err(3)
+        }
+    }
+}
+
+/// Blood writes LLVM IR. Clang turns each IR shard into assembly.
+fn emit_blood_asm(dir: &Path, slug: &str, quiet: bool) -> Result<PathBuf, i32> {
+    let ir = dir.join("ir");
+    let asm = dir.join("asm");
+    let _ = std::fs::remove_dir_all(&ir);
+    let _ = std::fs::remove_dir_all(&asm);
+    let _ = std::fs::create_dir_all(&asm);
+    let blood = blood_bin();
+    run_ok(
+        Command::new(&blood).args(["build", "--emit", "ir", "-o"]).arg(&ir).current_dir(dir),
+        quiet,
+        "The generated Blood did not emit LLVM IR. That is a bug in the Clear compiler, not in your file.",
+    )?;
+    let mut cflags: Vec<String> = vec!["-S".into(), "-Wno-override-module".into()];
+    if let Ok(manifest) = std::fs::read_to_string(ir.join("MANIFEST.txt")) {
+        if let Some(line) = manifest.lines().find(|l| l.starts_with("cflags: ")) {
+            cflags.extend(line["cflags: ".len()..].split_whitespace().map(str::to_string));
+        }
+    }
+    let clang = clang_bin();
+    let mut shards: Vec<PathBuf> = std::fs::read_dir(&ir)
+        .map_err(|e| {
+            eprintln!("Cannot read {}: {e}", ir.display());
+            3
+        })?
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| p.extension().is_some_and(|e| e == "ll"))
+        .collect();
+    shards.sort();
+    let mut combined = String::new();
+    for shard in &shards {
+        let name = shard.file_stem().and_then(|s| s.to_str()).unwrap_or("shard");
+        let out = asm.join(format!("{name}.s"));
+        let mut cmd = Command::new(&clang);
+        cmd.args(&cflags).arg(shard).arg("-o").arg(&out);
+        run_ok(&mut cmd, true, "Clang could not turn the Blood LLVM IR into assembly. Install clang.")?;
+        let text = std::fs::read_to_string(&out).unwrap_or_default();
+        combined.push_str(&format!("# {}\n{text}\n", out.file_name().and_then(|s| s.to_str()).unwrap_or("shard.s")));
+    }
+    let one = dir.join(format!("{slug}.s"));
+    write(&one, &combined);
+    if !quiet {
+        println!("  LLVM IR: {}", ir.display());
+        println!("  Assembly: {}", one.display());
+        println!("  Shards:   {}", asm.display());
+    }
+    Ok(one)
+}
+
+fn emit_rust_asm(dir: &Path, slug: &str, quiet: bool) -> Result<PathBuf, i32> {
+    run_ok(
+        Command::new("cargo").args(["rustc", "--release", "--quiet", "--", "--emit", "asm"]).current_dir(dir),
+        quiet,
+        "The generated Rust did not emit assembly. That is a bug in the Clear compiler, not in your file.",
+    )?;
+    let deps = dir.join("target/release/deps");
+    let crate_name = slug.replace('-', "_");
+    let marker = format!(".{crate_name}.");
+    let mut found: Vec<PathBuf> = std::fs::read_dir(&deps)
+        .map_err(|e| {
+            eprintln!("Cannot read {}: {e}", deps.display());
+            3
+        })?
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| {
+            p.extension().is_some_and(|e| e == "s")
+                && p.file_name().and_then(|s| s.to_str()).is_some_and(|n| n.contains(&marker))
+        })
+        .collect();
+    found.sort();
+    if found.is_empty() {
+        eprintln!("The Rust build wrote no assembly for {crate_name}.");
+        return Err(3);
+    }
+    let mut combined = String::new();
+    for src in &found {
+        let text = std::fs::read_to_string(src).unwrap_or_default();
+        combined.push_str(&format!("# {}\n{text}\n", src.file_name().and_then(|s| s.to_str()).unwrap_or("crate.s")));
+    }
+    let dest = dir.join(format!("{slug}.s"));
+    write(&dest, &combined);
+    if !quiet {
+        println!("  Assembly: {}", dest.display());
+    }
+    Ok(dest)
+}
+
 /// Writes a Blood package and compiles it. Returns the path of the binary or the `.wasm` module.
-fn build_blood(path: &Path, c: &Compiled, out: Option<PathBuf>, quiet: bool, wasm: bool) -> Result<PathBuf, i32> {
+fn build_blood(path: &Path, c: &Compiled, out: Option<PathBuf>, quiet: bool, wasm: bool, asm: bool) -> Result<PathBuf, i32> {
     let slug = gen::slug(&c.model.ident);
     let dir = out.unwrap_or_else(|| path.parent().unwrap_or(Path::new(".")).join("build").join(&slug));
     let source = c.blood.as_ref().expect("program");
@@ -207,11 +346,18 @@ fn build_blood(path: &Path, c: &Compiled, out: Option<PathBuf>, quiet: bool, was
     if !quiet {
         println!("  {}:  {}", if wasm { "Module" } else { "Binary" }, bin.display());
     }
+    if asm {
+        if wasm {
+            eprintln!("Assembly is written for a native build. Drop --target wasm, or build native with --emit asm.");
+            return Err(2);
+        }
+        emit_blood_asm(&dir, &slug, quiet)?;
+    }
     Ok(bin)
 }
 
 /// Writes the crate and compiles it. Returns the path of the binary.
-fn build_rust(path: &Path, c: &Compiled, out: Option<PathBuf>, quiet: bool) -> Result<PathBuf, i32> {
+fn build_rust(path: &Path, c: &Compiled, out: Option<PathBuf>, quiet: bool, asm: bool) -> Result<PathBuf, i32> {
     let slug = gen::slug(&c.model.ident);
     let dir = out.unwrap_or_else(|| path.parent().unwrap_or(Path::new(".")).join("build").join(&slug));
     write(&dir.join("Cargo.toml"), &gen::cargo_toml(&c.model));
@@ -255,24 +401,27 @@ fn build_rust(path: &Path, c: &Compiled, out: Option<PathBuf>, quiet: bool) -> R
         println!("  Agents:  {}", agents.iter().map(|a| format!(".claude/agents/{}.md", gen::slug(&a.name))).collect::<Vec<_>>().join(", "));
         println!("  MCP:     {} (run the binary with \"mcp\")", dir.join(".mcp.json").display());
     }
+    if asm {
+        emit_rust_asm(&dir, &slug, quiet)?;
+    }
     Ok(bin)
 }
 
-fn build(path: &Path, out: Option<PathBuf>, quiet: bool, wasm: bool) -> Result<PathBuf, i32> {
+fn build(path: &Path, out: Option<PathBuf>, quiet: bool, wasm: bool, asm: bool) -> Result<PathBuf, i32> {
     let c = compile(path)?;
     if wasm && c.blood.is_none() {
         eprintln!("WebAssembly is for a program: functions, choices, data, and main. This file is a product app, so it compiles through Rust.");
         return Err(2);
     }
     if c.blood.is_some() {
-        build_blood(path, &c, out, quiet, wasm)
+        build_blood(path, &c, out, quiet, wasm, asm)
     } else {
-        build_rust(path, &c, out, quiet)
+        build_rust(path, &c, out, quiet, asm)
     }
 }
 
 fn usage() -> ! {
-    eprintln!("clear: structured English to native code\n\n  clear check <file.clear>                         find every problem, write nothing\n  clear emit  <file.clear>                         print the generated Blood or Rust\n  clear build <file.clear> [--out DIR] [--target T] compile a native binary, or WebAssembly with --target wasm\n  clear run   <file.clear> [--port N] [--target T]  build, then start the program or app\n  clear mcp   <file.clear>                         build, then serve the app's tools over MCP (stdio)");
+    eprintln!("clear: structured English to native code\n\n  clear check <file.clear>                         find every problem, write nothing\n  clear emit  <file.clear>                         print the generated Blood or Rust\n  clear emit  <file.clear> --emit asm              write assembly through Blood, or through Rust for an app\n  clear build <file.clear> [--out DIR] [--target T] [--emit asm]\n                                                   compile a native binary, WebAssembly, or assembly\n  clear run   <file.clear> [--port N] [--target T]  build, then start the program or app\n  clear mcp   <file.clear>                         build, then serve the app's tools over MCP (stdio)");
     exit(2)
 }
 
@@ -290,20 +439,30 @@ fn main() {
         Ok(v) => v,
         Err(code) => exit(code),
     };
+    let asm = match wants_asm(flag("--emit").as_deref()) {
+        Ok(v) => v,
+        Err(code) => exit(code),
+    };
 
     let code = match cmd {
         "check" => compile(&file).map(|c| {
             report(&c);
             println!("  No problems.");
         }),
-        "emit" => compile(&file).map(|c| {
-            if let Some(blood) = &c.blood {
-                print!("{blood}");
+        "emit" => {
+            if asm {
+                build(&file, flag("--out").map(PathBuf::from), false, wasm, true).map(|_| ())
             } else {
-                print!("{}", c.rust);
+                compile(&file).map(|c| {
+                    if let Some(blood) = &c.blood {
+                        print!("{blood}");
+                    } else {
+                        print!("{}", c.rust);
+                    }
+                })
             }
-        }),
-        "build" => build(&file, flag("--out").map(PathBuf::from), false, wasm).map(|_| ()),
+        }
+        "build" => build(&file, flag("--out").map(PathBuf::from), false, wasm, asm).map(|_| ()),
         "run" | "mcp" => {
             // A file that is only a program prints its own output, so the build stays quiet.
             let compiled = compile(&file);
@@ -322,9 +481,9 @@ fn main() {
                     return Err(2);
                 }
                 let bin = if program {
-                    build_blood(&file, &c, flag("--out").map(PathBuf::from), cmd == "mcp" || program, wasm)?
+                    build_blood(&file, &c, flag("--out").map(PathBuf::from), cmd == "mcp" || program, wasm, asm)?
                 } else {
-                    build_rust(&file, &c, flag("--out").map(PathBuf::from), cmd == "mcp" || program)?
+                    build_rust(&file, &c, flag("--out").map(PathBuf::from), cmd == "mcp" || program, asm)?
                 };
                 let mut app = if wasm {
                     let mut run = Command::new(wasmtime_bin());
