@@ -348,7 +348,7 @@ A function that takes only strings, numbers and booleans is exposed as an MCP to
 
 ## How it compiles
 
-A file that is only a program compiles to Blood, and Blood compiles that to native code. A product that also has screens, chats, or components still compiles the same core to Rust.
+A file that is only a program compiles to Blood, and Blood compiles that to LLVM IR, assembly, and native code. A product that also has screens, chats, or components still compiles the same core to Rust.
 
 | Clear | Blood | Rust |
 |-------|-------|------|

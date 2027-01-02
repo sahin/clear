@@ -10,6 +10,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - Programs (`function`, `choice`, `data`, and `main`, with no screens, chats, or components) compile through Blood to native code. `clear emit` prints the generated Blood. Product apps still compile through Rust
 - `clear build` and `clear run` accept `--target wasm` for a program. Blood emits a `wasm32-wasip1` module, and `clear run --target wasm` starts it with wasmtime. Tasks on WebAssembly are queued and run when a wait or a receive needs them
+- `clear build --emit asm` and `clear emit --emit asm` write assembly. A program goes Clear to Blood to LLVM IR to assembly. A product app goes Clear to Rust to assembly.
 - Core language, draft for v0.3 (`spec/core.md`): `function` and `choice` keywords, typed values, `maybe`, failure handling with `try`, `otherwise` and `attempt`, exhaustive `match`, tasks and channels, and the `anything` type. Programs compile through Blood; product apps compile the same core through Rust
 - Functions with plain inputs are exposed as MCP tools
 - Examples `shapes.clear` and `workers.clear`

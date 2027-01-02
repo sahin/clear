@@ -4,12 +4,14 @@
 
 ## The compiler
 
-`clear` is written in Rust. A program compiles to Blood and then to native code, or to WebAssembly with `--target wasm`. A product with screens, chats, or components compiles to Rust.
+`clear` is written in Rust. A program compiles to Blood, then LLVM IR, then assembly and native code, or to WebAssembly with `--target wasm`. A product with screens, chats, or components compiles to Rust. `--emit asm` writes the assembly for either path.
 
 ```sh
 clear check file.clear     # find every problem, write nothing
 clear emit  file.clear     # print the generated Blood or Rust
+clear emit  file.clear --emit asm   # write assembly
 clear build file.clear     # compile a native binary
+clear build file.clear --emit asm   # also write the assembly
 clear build file.clear --target wasm   # compile a program to WebAssembly
 clear run   file.clear     # build, then start the program or app
 clear run   file.clear --target wasm   # build a program to WebAssembly and run it
@@ -20,7 +22,7 @@ A file that begins with `#!/usr/bin/env clear` and is executable runs itself.
 
 ### What a build produces
 
-A program writes a Blood package (`package.blood` and `main.blood`) and a native binary, or a `.wasm` module when the target is WebAssembly. Running that module needs wasmtime. On WebAssembly there is one thread, so started tasks wait in a queue and run when `wait for` or a channel receive needs them. A product app writes:
+A program writes a Blood package (`package.blood` and `main.blood`) and a native binary, or a `.wasm` module when the target is WebAssembly. With `--emit asm`, Blood also writes LLVM IR under `ir/`, one assembly file per IR shard under `asm/`, and one combined `.s` file. Running that module needs wasmtime. On WebAssembly there is one thread, so started tasks wait in a queue and run when `wait for` or a channel receive needs them. A product app writes:
 
 | Output | What it is |
 |--------|------------|
